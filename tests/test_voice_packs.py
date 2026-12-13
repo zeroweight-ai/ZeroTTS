@@ -17,6 +17,7 @@ from zerotts.voices import (
     install_voice_zip,
     installed_voices,
     is_voice_pack,
+    load_index,
     load_voice_dir,
 )
 
@@ -30,7 +31,7 @@ def write_pack(directory, name, n_queries=Q, meta=None, preview=False):
              n_voice_queries=np.int64(n_queries),
              voice_emb=np.zeros((1, n_queries, D), dtype=np.float32))
     if meta is not None:
-        (vdir / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+        (vdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     if preview:
         (vdir / "preview.wav").write_bytes(b"RIFF")
     return vdir
@@ -69,6 +70,12 @@ def test_load_reads_metadata_and_preview(tmp_path):
     assert voice.tags == ["nữ", "trẻ"]
     assert voice.emb.shape == (1, Q, D)
     assert voice.preview_path is not None
+
+
+def test_voice_index_preserves_vietnamese_names(tmp_path):
+    index = {"voices": [{"name": "huuduc", "display_name": "Hữu Đức"}]}
+    (tmp_path / "index.json").write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
+    assert load_index(tmp_path) == index
 
 
 def test_load_works_without_the_optional_files(tmp_path):

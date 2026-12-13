@@ -51,7 +51,7 @@ class MossCodecDecoder:
             raise FileNotFoundError(
                 f"{codec_dir} has no codec_browser_onnx_meta.json — the vendored "
                 f"codec is missing from this model directory.")
-        meta = json.loads(meta_path.read_text())
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
         self._meta = meta
 
         cfg = meta["codec_config"]
