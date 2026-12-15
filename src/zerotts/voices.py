@@ -20,12 +20,12 @@ up on its own — which is what :meth:`ZeroTTS.add_voices` calls.
 Layout of a voice pack directory:
 
     voices/
-      index.json                 # optional manifest: name, display_name, tags...
+      index.json                 # optional UTF-8 manifest: name, display_name, tags...
       <name>/
         voice.npz                # required: {n_voice_queries: int64, voice_emb: (1,Q,D) f32}
         voice.bin                # optional: raw f32 of voice_emb, for the JS demo
         preview.wav              # optional
-        meta.json                # optional: display_name, gender, tags, description...
+        meta.json                # optional UTF-8 metadata: display_name, gender, tags...
 """
 
 from __future__ import annotations
@@ -244,7 +244,7 @@ def load_voice_dir(vdir: str | Path, name: str | None = None,
             f"model uses {expect_queries}. It belongs to different weights.")
 
     meta_path = vdir / "meta.json"
-    meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
+    meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
     preview = vdir / "preview.wav"
     return Voice(name=name, emb=emb, meta=meta,
                  preview_path=str(preview) if preview.exists() else None)
@@ -255,5 +255,5 @@ def load_index(voices_root: str | Path) -> dict:
     root = Path(voices_root)
     index_path = root / "index.json"
     if index_path.exists():
-        return json.loads(index_path.read_text())
+        return json.loads(index_path.read_text(encoding="utf-8"))
     return {"voices": [{"name": n} for n in list_voices(root)]}

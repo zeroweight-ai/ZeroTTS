@@ -111,4 +111,4 @@ def load_config(model_dir: str | Path) -> dict:
             f"predate the published layout (graphs under onnx/, text_encoder.onnx "
             f"formerly named char_embed.onnx).")
 
-    return json.loads(config_path.read_text())
+    return json.loads(config_path.read_text(encoding="utf-8"))
