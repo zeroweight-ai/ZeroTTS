@@ -46,3 +46,21 @@ jobs:
       # rules; only this keeps them in step.
       - run: npm run parity
         working-directory: js
+
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      # The rust-version in Cargo.toml. Newer releases add lints that would fail here.
+      - run: rustup toolchain install 1.92 --profile minimal --component clippy,rustfmt && rustup default 1.92
+      - run: cargo fmt --check
+      - run: cargo clippy --release --all-targets --locked -- -D warnings
+      # As with pytest above, tests that need weights skip themselves.
+      - run: cargo test --release --locked

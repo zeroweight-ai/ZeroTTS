@@ -79,8 +79,8 @@ embeddings, CFG mixing and sampling fused into the graph.
 | in | `seen_mask` | `(1, K, C)` | bool |
 | in | `ctrl_random_u` | `(1,)` | float32 |
 | in | `audio_random_u` | `(1, K)` | float32 |
-| out | `is_eoa` | `(1,)` | bool |
-| out | `codes` | `(1, K)` | int64 |
+| out | `is_eoa` | `(1,)` | int32 |
+| out | `codes` | `(1, K)` | int32 |
 
 Everything except `global_hidden` stays batch 1 even under CFG: the graph samples
 once regardless.
