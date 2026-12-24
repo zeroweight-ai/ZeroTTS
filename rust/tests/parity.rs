@@ -6,7 +6,7 @@
 use serde_json::Value;
 use std::ops::ControlFlow;
 use std::sync::{LazyLock, Mutex, MutexGuard};
-use zerotts::{CloneOptions, SynthOptions, ZeroTts, audio, text};
+use zerotts::{CloneOptions, LoadOptions, SynthOptions, ZeroTts, audio, text};
 
 static FIXTURES: LazyLock<Value> = LazyLock::new(|| {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures.json");
@@ -133,6 +133,40 @@ fn seeded_codes_match_python() {
     }
 }
 
+fn cosine(a: &[f32], b: &[f32]) -> f32 {
+    let dot = |x: &[f32], y: &[f32]| x.iter().zip(y).map(|(a, b)| a * b).sum::<f32>();
+    dot(a, b) / (dot(a, a) * dot(b, b)).sqrt()
+}
+
+/// Rounding changes which codes are drawn, so this checks the voice instead.
+#[test]
+fn int8_keeps_the_voice() {
+    let Ok(name) = std::env::var("ZEROTTS_TEST_MODEL") else {
+        return;
+    };
+    let options = LoadOptions {
+        int8: true,
+        ..Default::default()
+    };
+    let mut tts = ZeroTts::load(&name, &options).unwrap();
+    let options = SynthOptions {
+        seed: Some(5),
+        ..Default::default()
+    };
+    let voices = ["maichi", "huuduc"].map(|name| tts.load_voice(name).unwrap());
+    for (i, voice) in voices.iter().enumerate() {
+        let text = "Xin chào các bạn, hôm nay chúng ta sẽ cùng nhau tìm hiểu về công nghệ.";
+        let audio = tts.synthesize(text, voice, &options).unwrap();
+        let seconds = audio.len() as f32 / tts.sample_rate() as f32;
+        assert!((2.0..7.0).contains(&seconds), "{seconds} s");
+        let clone = tts
+            .clone_voice_from_samples(&audio, tts.sample_rate())
+            .unwrap();
+        let [same, other] = [i, 1 - i].map(|v| cosine(clone.latents(), voices[v].latents()));
+        assert!(same > other, "{same} <= {other}");
+    }
+}
+
 #[test]
 fn streaming_produces_the_same_audio_and_can_stop() {
     let Some(mut tts) = model() else { return };
@@ -200,10 +234,6 @@ fn a_clone_sounds_like_its_source() {
         ..Default::default()
     };
     let clone = tts.clone_voice(&reference, "bản sao", &options).unwrap();
-    let cosine = |a: &[f32], b: &[f32]| {
-        let dot = |x: &[f32], y: &[f32]| x.iter().zip(y).map(|(a, b)| a * b).sum::<f32>();
-        dot(a, b) / (dot(a, a) * dot(b, b)).sqrt()
-    };
     let nearest = shipped
         .iter()
         .max_by(|a, b| {

@@ -105,6 +105,9 @@ struct Model {
     /// Use only files that are already downloaded.
     #[arg(long)]
     offline: bool,
+    /// Run the slowest part in 8-bit integers: faster, slightly different output.
+    #[arg(long)]
+    int8: bool,
 }
 
 impl Model {
@@ -113,6 +116,7 @@ impl Model {
             revision: self.revision,
             threads: self.threads,
             offline: self.offline,
+            int8: self.int8,
         };
         ZeroTts::load(&self.model, &options)
     }

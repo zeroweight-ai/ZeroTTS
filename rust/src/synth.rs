@@ -2,6 +2,7 @@
 
 use crate::clone::Cloner;
 use crate::codec::Decoder;
+use crate::frame::{FrameDecoder, Sampling};
 use crate::hub::{self, Source};
 use crate::npy;
 use crate::rng::Mt19937;
@@ -31,6 +32,9 @@ pub struct LoadOptions {
     pub threads: usize,
     /// Use only files that are already downloaded.
     pub offline: bool,
+    /// Run the frame decoder in 8-bit integers: faster, with slightly different
+    /// speech for the same seed.
+    pub int8: bool,
 }
 
 impl Default for LoadOptions {
@@ -39,6 +43,7 @@ impl Default for LoadOptions {
             revision: None,
             threads: 4,
             offline: false,
+            int8: false,
         }
     }
 }
@@ -109,7 +114,9 @@ impl Runtime {
                 .with_auto_device(AutoDevicePolicy::PreferCPU)?
                 .with_optimization_level(GraphOptimizationLevel::All)?
                 .with_intra_threads(self.threads)?
-                .with_inter_threads(1)?;
+                .with_inter_threads(1)?
+                // Its idle threads would compete with the frame decoder's.
+                .with_intra_op_spinning(false)?;
             if let Some((name, data)) = weights {
                 builder = builder.with_external_initializer_file_in_memory(name, data)?;
             }
@@ -164,7 +171,7 @@ pub struct ZeroTts {
     tokenizer: Tokenizer,
     text_encoder: Session,
     prefix_step: Session,
-    frame_decode: Session,
+    frame_decoder: FrameDecoder,
     null_voice: Vec<f32>,
 }
 
@@ -178,12 +185,6 @@ struct State {
 
 fn bools(rows: usize, cols: usize, value: bool) -> ort::Result<Tensor<bool>> {
     Tensor::from_array(([rows, cols], vec![value; rows * cols]))
-}
-
-fn scalar<T: ort::value::PrimitiveTensorElementType + Clone + std::fmt::Debug + 'static>(
-    value: T,
-) -> ort::Result<Tensor<T>> {
-    Tensor::from_array(([1], vec![value]))
 }
 
 impl ZeroTts {
@@ -215,7 +216,14 @@ impl ZeroTts {
             tokenizer: Tokenizer::from_file(&dir.join("tokenizer.json"))?,
             text_encoder: graph("text_encoder.onnx")?,
             prefix_step: graph("prefix_step.onnx")?,
-            frame_decode: graph("local_frame_decode.onnx")?,
+            frame_decoder: FrameDecoder::load(
+                &dir.join("onnx/local_frame_decode.onnx"),
+                config.d_model,
+                config.codebooks,
+                config.codebook_size,
+                options.threads.max(1),
+                options.int8,
+            )?,
             codec: Decoder::load(&dir.join("onnx/codec"), &runtime)?,
             cloner: None,
             null_voice,
@@ -291,7 +299,7 @@ impl ZeroTts {
             tokenizer: &self.tokenizer,
             text_encoder: &mut self.text_encoder,
             prefix_step: &mut self.prefix_step,
-            frame_decode: &mut self.frame_decode,
+            frame_decoder: &mut self.frame_decoder,
             null_voice: &self.null_voice,
         };
         let mut stopped = false;
@@ -326,7 +334,7 @@ impl ZeroTts {
             tokenizer: &self.tokenizer,
             text_encoder: &mut self.text_encoder,
             prefix_step: &mut self.prefix_step,
-            frame_decode: &mut self.frame_decode,
+            frame_decoder: &mut self.frame_decoder,
             null_voice: &self.null_voice,
         };
         let mut codes = Vec::new();
@@ -350,7 +358,7 @@ struct Graphs<'m> {
     tokenizer: &'m Tokenizer,
     text_encoder: &'m mut Session,
     prefix_step: &'m mut Session,
-    frame_decode: &'m mut Session,
+    frame_decoder: &'m mut FrameDecoder,
     null_voice: &'m [f32],
 }
 
@@ -423,20 +431,19 @@ impl Graphs<'_> {
         let no_embed = Tensor::from_array(([batch, 1, d_model], vec![0f32; batch * d_model]))?;
         let no = bools(batch, 1, false)?;
         let yes = bools(batch, 1, true)?;
-        let topk = |k: usize| scalar(if k == 0 { c.codebook_size } else { k } as i64);
-        let text_temperature = scalar(options.text_temperature)?;
-        let text_topk = topk(options.text_topk)?;
-        let audio_temperature = scalar(options.audio_temperature)?;
-        let audio_topk = topk(options.audio_topk)?;
-        let audio_topp = scalar(options.audio_topp)?;
-        let penalty = scalar(options.audio_repetition_penalty)?;
-        let cfg_scale = scalar(options.cfg_scale)?;
+        let topk = |k: usize| if k == 0 { c.codebook_size } else { k };
+        let sampling = Sampling {
+            cfg_scale: options.cfg_scale,
+            text_temperature: options.text_temperature,
+            text_topk: topk(options.text_topk),
+            audio_temperature: options.audio_temperature,
+            audio_topk: topk(options.audio_topk),
+            audio_topp: options.audio_topp,
+            audio_repetition_penalty: options.audio_repetition_penalty,
+        };
 
         // Which codes each codebook has used, for the repetition penalty.
-        let mut seen = Tensor::from_array((
-            [1, codebooks, c.codebook_size],
-            vec![false; codebooks * c.codebook_size],
-        ))?;
+        let mut seen = vec![false; codebooks * c.codebook_size];
         let mut rng = options
             .seed
             .map_or_else(Mt19937::from_entropy, Mt19937::new);
@@ -445,27 +452,14 @@ impl Graphs<'_> {
         for t in 0.. {
             let ctrl_u = rng.uniform();
             let audio_u: Vec<f32> = (0..codebooks).map(|_| rng.uniform()).collect();
-            let outputs = self.frame_decode.run(ort::inputs![
-                "global_hidden" => Tensor::from_array(([batch, d_model], state.hidden))?,
-                "forbid_eoa" => scalar(t < options.min_frames || tail.is_some())?,
-                "text_temperature" => &text_temperature,
-                "text_topk" => &text_topk,
-                "audio_temperature" => &audio_temperature,
-                "audio_topk" => &audio_topk,
-                "audio_topp" => &audio_topp,
-                "audio_repetition_penalty" => &penalty,
-                "seen_mask" => &seen,
-                "ctrl_random_u" => scalar(ctrl_u)?,
-                "audio_random_u" => Tensor::from_array(([1, codebooks], audio_u))?,
-                "cfg_scale" => &cfg_scale,
-            ])?;
-            let ended = outputs["is_eoa"].try_extract_tensor::<i32>()?.1[0] != 0;
-            let frame = outputs["codes"].try_extract_tensor::<i32>()?.1.to_vec();
-            drop(outputs);
-            let (_, seen_mask) = seen.extract_tensor_mut();
-            for (book, &code) in frame.iter().enumerate() {
-                seen_mask[book * c.codebook_size + code as usize] = true;
-            }
+            let (ended, frame) = self.frame_decoder.decode(
+                &state.hidden,
+                t < options.min_frames || tail.is_some(),
+                &sampling,
+                &mut seen,
+                ctrl_u,
+                &audio_u,
+            );
 
             // The frame sampled along with the end signal is the model's own
             // trailing audio, so it is kept, up to `eoa_extra_frames`.

@@ -20,8 +20,12 @@
 pub mod audio;
 mod clone;
 mod codec;
+mod frame;
 mod hub;
+mod kernel;
 mod npy;
+mod onnx;
+mod pool;
 mod rng;
 mod synth;
 pub mod text;

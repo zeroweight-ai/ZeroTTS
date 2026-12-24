@@ -21,8 +21,9 @@ zerotts bench --voice maichi
 The model (about 900 MB) downloads on first use into the same Hugging Face cache
 the Python package uses. Voices cloned by either one work in both.
 
-Options have the same names as in the Python CLI. Two are new: `--offline`, and
-`--raw_stdout`, which writes 48 kHz 16-bit mono PCM as it is generated:
+Options have the same names as in the Python CLI. Three are new: `--offline`,
+`--int8` (see [Speed](#speed)), and `--raw_stdout`, which writes 48 kHz 16-bit
+mono PCM as it is generated:
 
 ```bash
 zerotts say "Xin chào các bạn." --voice maichi --raw_stdout | ffplay -f s16le -ar 48000 -
@@ -57,27 +58,25 @@ Split long text with `zerotts::text::segment` and synthesize each part.
 
 ## Speed
 
-Apple M4 Pro, 4 threads, a 4.7 s sentence, median of 5 runs. RTF is time spent
-divided by audio length, so lower is faster.
+The frame decoder, the slowest part of the model, does not run in ONNX Runtime
+here. It has its own multi-threaded kernels ([`src/kernel.rs`](src/kernel.rs))
+for ARM (NEON) and x86 (AVX2), and reads its weights from the same model files.
 
-| | model | load | RTF | first audio |
-|---|---|---:|---:|---:|
-| Python, onnxruntime 1.32 | fp32 | 1.1 s | 0.25 | 38 ms |
-| Rust, built-in ONNX Runtime | fp32 | 2.5 s | 0.24 | 42 ms |
-| Rust, onnxruntime 1.32 loaded dynamically | fp32 | 1.1 s | 0.25 | 37 ms |
-| Python, onnxruntime 1.32 | int8 | 0.8 s | 0.15 | 28 ms |
-| Rust, built-in ONNX Runtime | int8 | 1.8 s | 0.18 | 34 ms |
-| Rust, onnxruntime 1.32 loaded dynamically | int8 | 0.8 s | 0.15 | 28 ms |
+@@TABLE@@
 
-Rust is not faster than Python here: nearly all the time is spent inside ONNX
-Runtime, which both use. What makes a difference:
+Python gives the same speed at any number of threads; here more threads help, up
+to the number of fast cores.
 
-- **The int8 model**, about 1.6x faster. Build it with
-  [`tools/quantize_onnx_int8.py`](https://github.com/zeroweight-ai/ZeroTTS#quantization)
-  and pass its directory with `--model`. Its output differs slightly from fp32.
-- **The official ONNX Runtime library** instead of the built-in one. Build with
-  `--no-default-features --features load-dynamic` and set `ORT_DYLIB_PATH` to the
-  library file from an [ONNX Runtime release](https://github.com/microsoft/onnxruntime/releases).
+`--int8` (`LoadOptions { int8: true, .. }`) runs the frame decoder in 8-bit
+integers. The same seed then gives slightly different speech. For the rest of the
+model in int8 too, build the int8 model with
+[`tools/quantize_onnx_int8.py`](https://github.com/zeroweight-ai/ZeroTTS#quantization)
+and pass its directory with `--model`; the kernels use its weights as well.
+
+ONNX Runtime still runs the other parts. The official library is a little faster
+than the built-in one: build with `--no-default-features --features load-dynamic`
+and set `ORT_DYLIB_PATH` to the library file from an
+[ONNX Runtime release](https://github.com/microsoft/onnxruntime/releases).
 
 ## Differences from the Python package
 
