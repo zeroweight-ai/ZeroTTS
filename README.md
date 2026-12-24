@@ -302,6 +302,17 @@ audio = tts.synthesize("Hôm nay trời đẹp quá.", voice="maichi")
 tts.save_audio(audio, "out.wav")
 ```
 
+## Rust
+
+[`rust/`](https://github.com/zeroweight-ai/ZeroTTS/tree/main/rust) is a Rust
+library and a single command-line program that need no Python. They run the same
+model and give the same output for the same seed, with streaming and voice cloning.
+
+```bash
+cargo install --git https://github.com/zeroweight-ai/ZeroTTS zerotts
+zerotts say "Xin chào các bạn." --voice maichi -o out.wav
+```
+
 ## Credits
 
 Speech codec: **[MOSS-Audio-Tokenizer-Nano](https://github.com/OpenMOSS/MOSS-Audio-Tokenizer)**
