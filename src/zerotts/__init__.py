@@ -5,8 +5,11 @@
     tts = ZeroTTS.from_pretrained("zeroweight-ai/ZeroTTS")
     audio = tts.synthesize("Xin chào các bạn.", voice="maichi")
     tts.save_audio(audio, "out.wav")
+
+    voice = tts.clone_voice("speaker.wav", name="an")   # voice cloning
 """
 
+from .cloning import VoiceCloner
 from .hub import DEFAULT_REPO_ID, resolve_model_dir
 from .synthesizer import ZeroTTS
 from .text_norm import normalize_vi_text
@@ -25,6 +28,7 @@ __all__ = [
     "ZeroTTS",
     "normalize_vi_text",
     "Voice",
+    "VoiceCloner",
     "install_voice_zip",
     "installed_voices",
     "list_voices",

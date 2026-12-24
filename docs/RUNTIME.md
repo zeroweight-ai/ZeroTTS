@@ -155,5 +155,6 @@ Two things bite ports here:
 * The position ring buffer initializes to **−1**, not 0 — position 0 is a real
   position, so a zero-filled buffer reads as "every slot holds frame 0".
 
-The encoder graph (waveform → codes) is not shipped; see the README on voice
-cloning.
+The encoder graph (waveform → codes) is not vendored: only voice cloning uses
+it, and `zerotts.codec.MossCodecEncoder` downloads it from OpenMOSS on first
+use. See [VOICES.md](VOICES.md#cloning-your-own-voice).

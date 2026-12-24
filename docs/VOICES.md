@@ -65,13 +65,72 @@ tts.synthesize("Xin chào.", voice="maichi", cfg_scale=2.0)
 
 ## Cloning your own voice
 
-**Not available in this release.** The latents above are produced by a voice
-encoder that reads a reference clip, and that encoder is not published. This
-package can load voices; it cannot create them from audio. There is no flag,
-environment variable, or optional dependency that enables it — the code path does
-not exist in the package, and the graph is not in the weights repo.
+Any speaker, from 3–30 seconds of clean speech. No transcript and no
+fine-tuning. The clip runs through a voice encoder once, and the result is a
+voice pack like the ones above.
 
-To get latents for your own speaker, clone a voice at
+```python
+from zerotts import ZeroTTS
+
+tts = ZeroTTS.from_pretrained("zeroweight-ai/ZeroTTS")
+
+voice = tts.clone_voice(
+    "speaker.m4a",              # wav, mp3, flac, ogg; m4a/mp4 need ffmpeg on PATH
+    name="an",                  # pack directory name (sanitized; generated if omitted)
+    display_name="An",          # what a voice picker shows
+    tags=["nam", "trẻ"],
+)
+tts.synthesize("Xin chào.", voice="an")       # by name, in this and later sessions
+tts.synthesize("Xin chào.", voice=voice)      # or by the returned object
+
+# A mono float array works too; say what rate it is at.
+tts.clone_voice(samples, name="an", sample_rate=16_000)
+```
+
+```bash
+zerotts clone speaker.wav --name an --tags nam,trẻ --say "Xin chào." -o an.wav
+zerotts voices                              # cloned packs are marked "cloned"
+```
+
+The pack is written to `~/.zerotts/voices/<name>/` (`ZEROTTS_VOICES_HOME`, or
+`voices_dir=` / `--voices_dir`), next to installed zips, and every later
+`ZeroTTS` finds it. A clone with a shipped voice's name shadows the shipped one.
+Cloning to an existing name overwrites it, so you can re-clone a voice from a
+better clip.
+
+### What cloning does
+
+```
+audio ─▶ decode, mono, 24 kHz ─▶ resample to 48 kHz ─▶ trim silence
+      ─▶ MOSS codec encoder ─▶ codes (12.5 Hz) ─▶ voice_encoder.onnx ─▶ (1, 10, 768)
+```
+
+* **24 kHz, then 48 kHz.** Every reference passes through 24 kHz before
+  going up to the codec's 48 kHz, whatever rate it was recorded at. This
+  removes everything above 12 kHz. On phone and browser recordings that band is
+  mostly encoder hiss and sibilance, and the voice encoder is sensitive to it:
+  two takes of the same speaker would otherwise embed further apart than they
+  should.
+* **30-second window.** The voice encoder reads at most 375 codec frames
+  (30 s). Shorter clips are padded and masked; longer ones contribute their
+  first 30 s. Files longer than 60 s are rejected.
+* **Two downloads on first use, none on install.** `onnx/voice_encoder.onnx`
+  (~140 MB) comes from the weights repo, and the codec's encoder graph (~45 MB)
+  from `OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano-ONNX`. Plain synthesis loads
+  neither. To use a local copy of the voice encoder, pass `voice_encoder=` or
+  set `ZEROTTS_VOICE_ENCODER`.
+
+A pack holds `voice.npz`, `voice.bin` (for the browser demo), `meta.json`
+(`"cloned": true`, plus how much reference was used), and `preview.wav`: the
+reference window decoded back from the codes the encoder read, so you can hear
+exactly what it heard. Pass `write_preview=False` to skip it.
+
+For a good clone: one speaker, no background music, little room echo, and 10–30
+s of natural, expressive speech rather than a flat read.
+
+## Voices from platform.zeroweight.ai
+
+Voices can also be cloned at
 **[platform.zeroweight.ai/audio](https://platform.zeroweight.ai/audio)**, open
 the voice library, and press the download button on the voice's row. You get a
 zip holding one folder:

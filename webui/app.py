@@ -11,11 +11,12 @@ sampler knob. Everything technical — sampling parameters, the run log, the
 segments actually sent to the model — lives under "Tuỳ chọn nâng cao".
 
 Voice selection is a picker over the precomputed voice packs shipped with the
-weights, plus any the user has installed. There is no "upload a reference clip"
-control, because there is nothing behind it — the voice encoder is not part of
-this release. What the picker's second tab takes is the finished article: the
-.zip a zeroweight.ai voice downloads as, which it unpacks into the install
-directory so it is simply there next time. See docs/VOICES.md.
+weights, plus any the user has installed — including voices cloned with
+`zerotts clone` / `ZeroTTS.clone_voice`, which land in the same install
+directory. There is no "upload a reference clip" control here yet. What the
+picker's second tab takes is the .zip a zeroweight.ai voice downloads as, which
+it unpacks into the install directory so it is simply there next time. See
+docs/VOICES.md.
 """
 
 from __future__ import annotations

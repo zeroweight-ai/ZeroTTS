@@ -70,8 +70,8 @@ def _get_silence_frame(tts: ZeroTTS) -> np.ndarray:
 
     Shipped as silence_frame.npy rather than derived here: deriving it means
     encoding digital silence and taking the per-codebook mode, which needs the
-    codec ENCODER — deliberately not part of this release. It is precomputed at
-    build time from the same codec weights.
+    codec ENCODER, which only voice cloning loads. It is precomputed at build
+    time from the same codec weights.
 
     Older model directories may predate the file; falling back to zeros is wrong
     (code 0 is a real code, not silence) and would inject a burst of noise

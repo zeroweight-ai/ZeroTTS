@@ -192,21 +192,61 @@ produced with, so out-of-the-box output matches the published scores.
 A voice in ZeroTTS is a small array of speaker latents, shape
 `(1, n_voice_queries, d_model)`. That array is the *entire* speaker
 conditioning — there is no reference transcript, no in-context audio prompt, no
-teacher-forced frames. It ships as a `.npz` inside the weights repo.
+teacher-forced frames. It is stored as a `.npz`: eight ship inside the weights
+repo, and you can clone your own from a short clip.
 
-> ### Voice cloning is not available in this release
->
-> Those latents are produced by a voice encoder that reads a reference clip, and
-> **the voice encoder is not published**. This package can load voices; it cannot
-> create them from audio. There is no flag that turns this on.
->
-> To clone your own voice, head to
-> **[platform.zeroweight.ai/audio](https://platform.zeroweight.ai/audio)**,
-> upload a reference clip, and download the resulting latents.
+### Clone a voice
 
-The boundary is narrower than it sounds: latents obtained that way are just a
-`.npz`. The platform's voice library hands you one zip per voice, and every
-surface here takes that file as it came down — no unzipping, no copying:
+Clone any speaker from **3–30 seconds** of clean speech. No transcript, no
+fine-tuning: the clip goes through a voice encoder once and comes out as a voice
+pack, which then works exactly like the shipped ones.
+
+```python
+from zerotts import ZeroTTS
+
+tts = ZeroTTS.from_pretrained("zeroweight-ai/ZeroTTS")
+
+voice = tts.clone_voice("speaker.wav", name="an")       # wav, mp3, flac, ogg, m4a
+audio = tts.synthesize("Xin chào, mình là giọng được nhân bản.", voice="an")
+tts.save_audio(audio, "an.wav")
+```
+
+Or from the command line:
+
+```bash
+zerotts clone speaker.wav --name an --say "Xin chào các bạn." -o an.wav
+zerotts say "Một câu khác." --voice an -o another.wav
+```
+
+The pack is saved to `~/.zerotts/voices/an/` (override with
+`ZEROTTS_VOICES_HOME` or `voices_dir=`), so `voice="an"` keeps working in every
+later session, with no need to clone again. Cloning the same name again
+overwrites it.
+
+What happens inside `clone_voice`:
+
+1. **Decode at 24 kHz, mono.** ffmpeg is used if it is on `PATH` (needed
+   for m4a/MP4); otherwise soundfile.
+2. **Resample up to 48 kHz**, the codec's rate. Going through 24 kHz first
+   removes everything above 12 kHz. On phone and browser recordings that band is
+   mostly encoder hiss, and the voice encoder is sensitive to it, so clones come
+   out more consistent.
+3. **Trim leading and trailing silence**, then encode to codec tokens (MOSS
+   encoder, downloaded from OpenMOSS on first use).
+4. **Voice encoder** (`onnx/voice_encoder.onnx`, ~140 MB, downloaded from the
+   weights repo on first use, not on install). It turns the first 30 s of codes
+   into the `(1, 10, 768)` latents, which are written to `voice.npz`.
+
+A clone takes about a second on CPU. Tips for a good clone: one speaker, no
+music, little room echo, and 10–30 s of natural speech; anything past 30 s is
+not used.
+
+### Voices from platform.zeroweight.ai
+
+Voices cloned on
+**[platform.zeroweight.ai/audio](https://platform.zeroweight.ai/audio)** come as
+one zip per voice. Every surface here takes that file as it came down, with no
+unzipping or copying:
 
 ```python
 tts.add_voices("my-voice.zip")   # once, ever
@@ -218,6 +258,8 @@ drop the zip on it and the voice is installed, selected, and there again next
 time. The Gradio server can start with one: `python webui/app.py --voice
 ~/Downloads/my-voice.zip`. Details and the pack format:
 [docs/VOICES.md](https://github.com/zeroweight-ai/ZeroTTS/blob/main/docs/VOICES.md).
+
+### Built-in voices
 
 Eight presets ship with the weights, each tagged by gender, age and register so
 you can pick one by ear or by filter — `maichi` (Mai Chi) is the default used
