@@ -58,7 +58,8 @@ jobs:
         working-directory: rust
     steps:
       - uses: actions/checkout@v4
-      - run: rustup update stable --no-self-update && rustup default stable
+      # The rust-version in Cargo.toml. Newer releases add lints that would fail here.
+      - run: rustup toolchain install 1.92 --profile minimal --component clippy,rustfmt && rustup default 1.92
       - run: cargo fmt --check
       - run: cargo clippy --release --all-targets --locked -- -D warnings
       # As with pytest above, tests that need weights skip themselves.

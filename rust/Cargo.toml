@@ -6,11 +6,10 @@ rust-version = "1.92"
 description = "Vietnamese zero-shot text-to-speech with streaming and voice cloning, on CPU via ONNX Runtime."
 license = "MIT"
 repository = "https://github.com/zeroweight-ai/ZeroTTS"
-homepage = "https://github.com/zeroweight-ai/ZeroTTS"
 readme = "README.md"
 keywords = ["tts", "text-to-speech", "vietnamese", "voice-cloning", "onnx"]
 categories = ["multimedia::audio", "science"]
-exclude = ["tests/fixtures.json"]
+exclude = ["tests"]
 
 [features]
 default = ["download-binaries"]
