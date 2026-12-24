@@ -14,7 +14,7 @@ cargo install --git https://github.com/zeroweight-ai/ZeroTTS zerotts
 
 zerotts say "Xin chào các bạn." --voice maichi -o out.wav
 zerotts voices
-zerotts clone speaker.wav --name an --say "Xin chào các bạn." -o an.wav
+zerotts clone speaker.wav --name minhanh --say "Xin chào các bạn." -o minhanh.wav
 zerotts bench --voice maichi
 ```
 
