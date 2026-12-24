@@ -6,7 +6,7 @@
     audio = tts.synthesize("Xin chào các bạn.", voice="maichi")
     tts.save_audio(audio, "out.wav")
 
-    voice = tts.clone_voice("speaker.wav", name="an")   # voice cloning
+    voice = tts.clone_voice("speaker.wav", name="minhanh")   # voice cloning
 """
 
 from importlib.metadata import PackageNotFoundError as _PackageNotFoundError

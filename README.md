@@ -190,20 +190,20 @@ from zerotts import ZeroTTS
 
 tts = ZeroTTS.from_pretrained("zeroweight-ai/ZeroTTS")
 
-voice = tts.clone_voice("speaker.wav", name="an")       # wav, mp3, flac, ogg, m4a
-audio = tts.synthesize("Xin chào, mình là giọng được nhân bản.", voice="an")
-tts.save_audio(audio, "an.wav")
+voice = tts.clone_voice("speaker.wav", name="minhanh")       # wav, mp3, flac, ogg, m4a
+audio = tts.synthesize("Xin chào, mình là giọng được nhân bản.", voice="minhanh")
+tts.save_audio(audio, "minhanh.wav")
 ```
 
 Or from the command line:
 
 ```bash
-zerotts clone speaker.wav --name an --say "Xin chào các bạn." -o an.wav
-zerotts say "Một câu khác." --voice an -o another.wav
+zerotts clone speaker.wav --name minhanh --say "Xin chào các bạn." -o minhanh.wav
+zerotts say "Một câu khác." --voice minhanh -o another.wav
 ```
 
-The pack is saved to `~/.zerotts/voices/an/` (override with
-`ZEROTTS_VOICES_HOME` or `voices_dir=`), so `voice="an"` keeps working in every
+The pack is saved to `~/.zerotts/voices/minhanh/` (override with
+`ZEROTTS_VOICES_HOME` or `voices_dir=`), so `voice="minhanh"` keeps working in every
 later session, with no need to clone again. Cloning the same name again
 overwrites it.
 

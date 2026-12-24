@@ -271,8 +271,8 @@ class ZeroTTS:
     def clone_voice(self, ref_audio, name: str | None = None, **kwargs) -> _voices.Voice:
         """Clone the speaker in ``ref_audio`` into a reusable voice pack.
 
-            voice = tts.clone_voice("speaker.wav", name="an")
-            tts.save_audio(tts.synthesize("Xin chào.", voice="an"), "out.wav")
+            voice = tts.clone_voice("speaker.wav", name="minhanh")
+            tts.save_audio(tts.synthesize("Xin chào.", voice="minhanh"), "out.wav")
 
         ``ref_audio`` is an audio file path or a mono float array (at
         ``sample_rate=``, default ``self.sample_rate``); 3 to 30 seconds of

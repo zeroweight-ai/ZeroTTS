@@ -76,19 +76,19 @@ tts = ZeroTTS.from_pretrained("zeroweight-ai/ZeroTTS")
 
 voice = tts.clone_voice(
     "speaker.m4a",              # wav, mp3, flac, ogg; m4a/mp4 need ffmpeg on PATH
-    name="an",                  # pack directory name (sanitized; generated if omitted)
+    name="minhanh",             # pack directory name (sanitized; generated if omitted)
     display_name="An",          # what a voice picker shows
     tags=["nam", "trẻ"],
 )
-tts.synthesize("Xin chào.", voice="an")       # by name, in this and later sessions
+tts.synthesize("Xin chào.", voice="minhanh")       # by name, in this and later sessions
 tts.synthesize("Xin chào.", voice=voice)      # or by the returned object
 
 # A mono float array works too; say what rate it is at.
-tts.clone_voice(samples, name="an", sample_rate=16_000)
+tts.clone_voice(samples, name="minhanh", sample_rate=16_000)
 ```
 
 ```bash
-zerotts clone speaker.wav --name an --tags nam,trẻ --say "Xin chào." -o an.wav
+zerotts clone speaker.wav --name minhanh --tags nam,trẻ --say "Xin chào." -o minhanh.wav
 zerotts voices                              # cloned packs are marked "cloned"
 ```
 
