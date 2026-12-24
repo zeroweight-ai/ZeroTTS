@@ -2,8 +2,8 @@
 
 [ZeroTTS](https://github.com/zeroweight-ai/ZeroTTS) as a Rust library and a
 single command-line program, with no Python. It runs the published ONNX model
-and generates the same speech as the Python package for the same text, voice and
-seed. Streaming and voice cloning are included.
+faster than the Python package, and generates the same speech for the same text,
+voice and seed. Streaming and voice cloning are included.
 
 ## Command line
 
@@ -62,10 +62,20 @@ The frame decoder, the slowest part of the model, does not run in ONNX Runtime
 here. It has its own multi-threaded kernels ([`src/kernel.rs`](src/kernel.rs))
 for ARM (NEON) and x86 (AVX2), and reads its weights from the same model files.
 
-@@TABLE@@
+Times faster than real time, at 4 threads:
 
-Python gives the same speed at any number of threads; here more threads help, up
-to the number of fast cores.
+| | Python | Rust | Rust, `--int8` |
+|---|---:|---:|---:|
+| Apple M4 Pro | 3.8x | **6.2x** | **9.8x** |
+
+| | Rust with only ONNX Runtime | Rust | Rust, `--int8` |
+|---|---:|---:|---:|
+| 4-core ARM server (Neoverse N2) | 1.4x | **2.4x** | **3.7x** |
+| x86 server, 4 virtual cores (EPYC 9V74) | 1.1x | **1.4x** | **2.9x** |
+| Windows x86, GitHub runner | 0.8–1.1x | **1.4x** | **2.6x** |
+
+More threads help up to the number of fast physical cores. In ONNX Runtime they
+made no difference to this part.
 
 `--int8` (`LoadOptions { int8: true, .. }`) runs the frame decoder in 8-bit
 integers. The same seed then gives slightly different speech. For the rest of the
