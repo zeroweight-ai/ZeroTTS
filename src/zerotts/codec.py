@@ -31,6 +31,23 @@ from pathlib import Path
 import numpy as np
 
 
+def _add_weights(sess_options, path: Path) -> bytes | None:
+    """Hand a graph's external data file to onnxruntime as bytes.
+
+    onnxruntime 1.24 to 1.31 refuse to open one whose real path is outside the
+    graph's own directory, and in a Hugging Face cache both files can be links
+    into different directories. Older versions have neither the check nor this
+    method. Hold on to the result until the session has been created: onnxruntime
+    reads the bytes then, and does not keep them alive itself.
+    """
+    add = getattr(sess_options, "add_external_initializers_from_files_in_memory", None)
+    if add is None or not path.is_file():
+        return None
+    data = path.read_bytes()
+    add([path.name], [data], [len(data)])
+    return data
+
+
 class MossCodecDecoder:
     """Args:
         codec_dir: directory holding the decoder graphs and
@@ -67,6 +84,7 @@ class MossCodecDecoder:
         sess_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         sess_options.intra_op_num_threads = intra_op_num_threads
         sess_options.inter_op_num_threads = 1
+        weights = _add_weights(sess_options, codec_dir / "moss_audio_tokenizer_decode_shared.data")
         resolved = providers or ["CPUExecutionProvider"]
 
         def _session(key: str):
@@ -78,6 +96,7 @@ class MossCodecDecoder:
 
         self._decode_full_sess = _session("decode_full")
         self._decode_step_sess = _session("decode_step")
+        del weights
 
     def decode(self, codes_bkt: np.ndarray) -> np.ndarray:
         """(B, K, T) int codes -> (B, T_audio) float32 mono at sample_rate."""
@@ -237,9 +256,11 @@ class MossCodecEncoder:
         sess_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         sess_options.intra_op_num_threads = intra_op_num_threads
         sess_options.inter_op_num_threads = 1
+        weights = _add_weights(sess_options, graph.with_suffix(".data"))
         self._encode_sess = ort.InferenceSession(
             str(graph), sess_options=sess_options,
             providers=providers or ["CPUExecutionProvider"])
+        del weights
 
     def encode(self, wav_mono: np.ndarray, num_quantizers: int | None = None) -> np.ndarray:
         """(T,) float32 mono at ``sample_rate`` -> (1, T_frames, K) int64 codes.

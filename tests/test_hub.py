@@ -1,6 +1,9 @@
 """How the model repo is contacted. Runs offline: the Hub client is stubbed."""
 
+import shutil
+
 import huggingface_hub
+import numpy as np
 import pytest
 
 from zerotts import hub
@@ -69,3 +72,21 @@ def test_default_download_leaves_out_the_voice_encoder(calls):
     kept = list(filter_repo_objects(files, allow_patterns=kw["allow_patterns"],
                                     ignore_patterns=kw["ignore_patterns"]))
     assert kept == ["config.json", "onnx/prefix_step.onnx"]
+
+
+@pytest.mark.model
+def test_codec_loads_when_its_files_link_to_different_directories(model_path, tmp_path):
+    """The layout of a Hugging Face cache, which onnxruntime 1.24 to 1.31 reject
+    for a graph that opens its weights file itself."""
+    from zerotts.codec import MossCodecDecoder
+
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    for i, file in enumerate((hub.resolve_model_dir(model_path) / "onnx" / "codec").iterdir()):
+        blob = tmp_path / "blobs" / str(i) / file.name
+        blob.parent.mkdir(parents=True)
+        shutil.copyfile(file, blob)
+        (snapshot / file.name).symlink_to(blob)
+    codec = MossCodecDecoder(snapshot)
+    assert codec.decode(np.zeros((1, codec.num_codebooks, 2), np.int64)).shape == (
+        1, 2 * codec.frame_size)
