@@ -17,7 +17,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// Largest streaming chunk, in frames. Chunks double up to it from one frame, so
 /// the first audio is early and the codec's per-call cost is spread out later.
@@ -86,6 +86,20 @@ impl Default for SynthOptions {
             seed: None,
         }
     }
+}
+
+/// The ONNX Runtime environment, shared by every model: a process can have one.
+fn environment() -> Result<Environment> {
+    static SHARED: Mutex<Option<Environment>> = Mutex::new(None);
+    let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(env) = &*shared {
+        return Ok(env.clone());
+    }
+    let env = ort::init()
+        .with_name("zerotts")
+        .with_telemetry(false)
+        .build()?;
+    Ok(shared.insert(env).clone())
 }
 
 /// Creates ONNX Runtime sessions with one set of options.
@@ -198,10 +212,7 @@ impl ZeroTts {
         let source = hub::resolve(model, options.revision.as_deref(), options.offline)?;
         let dir = source.dir();
         let config = Config::load(&dir.join("config.json"))?;
-        let env = ort::init()
-            .with_name("zerotts")
-            .with_telemetry(false)
-            .build()?;
+        let env = environment()?;
         let runtime = Runtime {
             env,
             threads: options.threads.max(1),

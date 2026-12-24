@@ -141,9 +141,12 @@ fn cosine(a: &[f32], b: &[f32]) -> f32 {
 /// Rounding changes which codes are drawn, so this checks the voice instead.
 #[test]
 fn int8_keeps_the_voice() {
-    let Ok(name) = std::env::var("ZEROTTS_TEST_MODEL") else {
+    // Also the test that two models can be loaded at once. The first one downloads
+    // the files, if needed.
+    if model().is_none() {
         return;
-    };
+    }
+    let name = std::env::var("ZEROTTS_TEST_MODEL").unwrap();
     let options = LoadOptions {
         int8: true,
         ..Default::default()
