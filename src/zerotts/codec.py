@@ -169,7 +169,8 @@ _ENCODER_ALLOW_PATTERNS = [
 ]
 
 
-def resolve_encoder_dir(model_id: str | Path = MOSS_TOKENIZER_ONNX_REPO_ID) -> Path:
+def resolve_encoder_dir(model_id: str | Path = MOSS_TOKENIZER_ONNX_REPO_ID,
+                        local_files_only: bool = False) -> Path:
     """A local directory holding the codec ENCODER graph, downloading it if needed.
 
     ``model_id`` is either a directory that already has the encoder (a full
@@ -183,7 +184,8 @@ def resolve_encoder_dir(model_id: str | Path = MOSS_TOKENIZER_ONNX_REPO_ID) -> P
     from huggingface_hub import snapshot_download
 
     return Path(snapshot_download(repo_id=str(model_id),
-                                  allow_patterns=_ENCODER_ALLOW_PATTERNS))
+                                  allow_patterns=_ENCODER_ALLOW_PATTERNS,
+                                  local_files_only=local_files_only))
 
 
 class MossCodecEncoder:
@@ -206,16 +208,17 @@ class MossCodecEncoder:
         codec_dir: str | Path = MOSS_TOKENIZER_ONNX_REPO_ID,
         providers: list[str] | None = None,
         intra_op_num_threads: int = 4,
+        local_files_only: bool = False,
     ):
         import onnxruntime as ort
 
-        codec_dir = resolve_encoder_dir(codec_dir)
+        codec_dir = resolve_encoder_dir(codec_dir, local_files_only=local_files_only)
         meta_path = codec_dir / "codec_browser_onnx_meta.json"
         if not meta_path.exists():
             raise FileNotFoundError(
                 f"{codec_dir} has no codec_browser_onnx_meta.json — it is not a "
                 f"MOSS codec ONNX export.")
-        meta = json.loads(meta_path.read_text())
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
         graph = codec_dir / meta["files"].get("encode", "moss_audio_tokenizer_encode.onnx")
         if not graph.exists():
             raise FileNotFoundError(

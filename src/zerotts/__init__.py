@@ -9,6 +9,9 @@
     voice = tts.clone_voice("speaker.wav", name="an")   # voice cloning
 """
 
+from importlib.metadata import PackageNotFoundError as _PackageNotFoundError
+from importlib.metadata import version as _version
+
 from .cloning import VoiceCloner
 from .hub import DEFAULT_REPO_ID, resolve_model_dir
 from .synthesizer import ZeroTTS
@@ -22,7 +25,11 @@ from .voices import (
     load_voice,
 )
 
-__version__ = "0.1.2"
+# pyproject.toml is the one place the version is written.
+try:
+    __version__ = _version("zerotts")
+except _PackageNotFoundError:  # running from a source tree that is not installed
+    __version__ = "0.0.0"
 
 __all__ = [
     "ZeroTTS",

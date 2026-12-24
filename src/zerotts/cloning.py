@@ -90,7 +90,9 @@ def default_voices_dir() -> Path:
 def resolve_voice_encoder(path: str | Path | None = None,
                           model_dir: str | Path | None = None,
                           repo_id: str | None = None,
-                          revision: str | None = None) -> Path:
+                          revision: str | None = None,
+                          cache_dir: str | None = None,
+                          local_files_only: bool = False) -> Path:
     """Locate ``voice_encoder.onnx``, downloading it if needed.
 
     In order: the explicit ``path``, ``$ZEROTTS_VOICE_ENCODER``,
@@ -114,7 +116,9 @@ def resolve_voice_encoder(path: str | Path | None = None,
             return candidate / "voice_encoder.onnx"
 
     if repo_id:
-        return hub.download_voice_encoder(repo_id, revision=revision)
+        return hub.download_voice_encoder(
+            repo_id, revision=revision, cache_dir=cache_dir,
+            local_files_only=local_files_only)
 
     raise FileNotFoundError(
         "voice_encoder.onnx not found — voice cloning needs it. Looked at: "
@@ -236,8 +240,8 @@ class VoiceCloner:
         self._tts = tts
         self.voice_encoder_path = resolve_voice_encoder(
             voice_encoder, tts.model_dir,
-            repo_id=getattr(tts, "hub_repo_id", None),
-            revision=getattr(tts, "hub_revision", None))
+            repo_id=tts.hub_repo_id, revision=tts.hub_revision,
+            cache_dir=tts.hub_cache_dir, local_files_only=tts.hub_local_files_only)
 
         sess_options = ort.SessionOptions()
         sess_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
@@ -257,7 +261,8 @@ class VoiceCloner:
 
         self.codec_encoder = MossCodecEncoder(
             codec_encoder, providers=providers or tts.providers,
-            intra_op_num_threads=intra_op_num_threads)
+            intra_op_num_threads=intra_op_num_threads,
+            local_files_only=tts.hub_local_files_only)
 
     # ── the two graphs ───────────────────────────────────────────────────────
 

@@ -140,6 +140,8 @@ class ZeroTTS:
         self._cloner = None
         self.hub_repo_id: str | None = None
         self.hub_revision: str | None = None
+        self.hub_cache_dir: str | None = None
+        self.hub_local_files_only = False
         if warmup:
             self.warmup()
 
@@ -165,6 +167,8 @@ class ZeroTTS:
         if not Path(model_id).expanduser().is_dir():
             tts.hub_repo_id = str(model_id)
             tts.hub_revision = revision
+            tts.hub_cache_dir = cache_dir
+            tts.hub_local_files_only = local_files_only
         return tts
 
     def warmup(self) -> None:
@@ -254,12 +258,14 @@ class ZeroTTS:
 
         Lazy because it loads two graphs synthesis never needs — both downloaded
         on first use — so an install that only speaks text pays nothing for
-        cloning being available.
+        cloning being available. Kept for later calls; naming a different
+        ``voice_encoder`` rebuilds it.
         """
-        if self._cloner is None:
+        wanted = voice_encoder or self._voice_encoder_path
+        if self._cloner is None or wanted != self._voice_encoder_path:
             self._cloner = _cloning.VoiceCloner(
-                self, voice_encoder=voice_encoder or self._voice_encoder_path,
-                providers=self.providers)
+                self, voice_encoder=wanted, providers=self.providers)
+            self._voice_encoder_path = wanted
         return self._cloner
 
     def clone_voice(self, ref_audio, name: str | None = None, **kwargs) -> _voices.Voice:

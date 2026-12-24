@@ -45,11 +45,10 @@ the next open model**, and it runs faster than real time on a laptop CPU.
 2. [Install](#install)
 3. [Usage](#usage)
 4. [Voices — and voice cloning](#voices--and-voice-cloning)
-5. [Benchmarks](#benchmarks)
-6. [Web UI](#web-ui)
-7. [Browser demo](#browser-demo)
-8. [How it works](#how-it-works)
-9. [Credits](#credits)
+5. [Web UI](#web-ui)
+6. [Browser demo](#browser-demo)
+7. [Benchmarks](#benchmarks)
+8. [Credits](#credits)
 
 ---
 
@@ -60,8 +59,13 @@ pip install zerotts
 ```
 
 That pulls `numpy`, `onnxruntime`, `tokenizers`, `huggingface_hub`, `soundfile`,
-`scipy` — and nothing else. Weights download from the Hub on first use
-(~900 MB, cached under `HF_HOME`).
+`scipy`, `sounddevice` — and nothing else. Weights download from the Hub on first
+use (~900 MB, cached under `HF_HOME`); voice cloning fetches another ~185 MB the
+first time you clone. Later loads only check the Hub for a newer model, and work
+offline.
+
+If loading fails with `'Tokenizer' object has no attribute 'get_vocab'`, you have
+zerotts 0.1.5 or older with `tokenizers` 1.x: run `pip install -U zerotts`.
 
 Optional extras:
 
@@ -74,26 +78,6 @@ The `eval` extra is the only thing in this repo that installs PyTorch, and it is
 for *measuring* quality, not for generating audio.
 
 ## Usage
-
-## Web UI
-
-```bash
-pip install "zerotts[webui]"
-python webui/app.py                       # http://localhost:7860
-python webui/app.py --model ./local_dir   # a local model directory
-```
-
-Voice picker, streaming playback, long-form segmentation, and the generation
-settings above.
-
-## Browser demo
-
-[`js/`](https://github.com/zeroweight-ai/ZeroTTS/blob/main/js) runs the same model client-side with `onnxruntime-web` — no server,
-no upload. See [docs/BROWSER.md](https://github.com/zeroweight-ai/ZeroTTS/blob/main/docs/BROWSER.md).
-
-Note the download: the weights are **fp32 and not quantized**, so the demo fetches
-~900 MB once and persists it (OPFS/Cache API). That is a deliberate
-quality-over-size choice; it targets desktop broadband, not mobile data.
 
 ### Python
 
@@ -275,6 +259,26 @@ v.display_name, v.gender, v.tags        # 'Mai Chi', 'nữ', ['nữ', 'trẻ', '
 # A latent array from anywhere works directly
 audio = tts.synthesize("…", voice=my_latents)
 ```
+
+## Web UI
+
+```bash
+pip install "zerotts[webui]"
+python webui/app.py                       # http://localhost:7860
+python webui/app.py --model ./local_dir   # a local model directory
+```
+
+Voice picker, streaming playback, long-form segmentation, and the generation
+settings above.
+
+## Browser demo
+
+[`js/`](https://github.com/zeroweight-ai/ZeroTTS/blob/main/js) runs the same model client-side with `onnxruntime-web` — no server,
+no upload. See [docs/BROWSER.md](https://github.com/zeroweight-ai/ZeroTTS/blob/main/docs/BROWSER.md).
+
+Note the download: the weights are **fp32 and not quantized**, so the demo fetches
+~900 MB once and persists it (OPFS/Cache API). That is a deliberate
+quality-over-size choice; it targets desktop broadband, not mobile data.
 
 ## Benchmarks
 
