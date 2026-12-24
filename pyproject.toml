@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "zerotts"
-version = "0.1.5"
+version = "0.2.0"
 description = "Lightweight Vietnamese Zero-Shot Text-to-Speech (TTS) with real-time streaming and voice cloning."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -23,7 +23,8 @@ classifiers = [
 dependencies = [
     "numpy>=1.23",
     "onnxruntime>=1.17.0",
-    "tokenizers>=0.20.0",
+    # 1.0 removed Tokenizer.get_vocab/encode, which zerotts.tokenizer is built on.
+    "tokenizers>=0.20.0,<1",
     "huggingface_hub>=0.23.0",
     "soundfile>=0.12.1",
     "scipy>=1.10.0",

@@ -22,8 +22,10 @@ frames. The latents come from a precomputed voice pack (zerotts.voices) or,
 with no voice at all, from the model's learned unconditional prefix
 (``null_voice_emb.npy``) — which is also the branch CFG guides away from.
 
-This release cannot *create* a voice from audio; the voice encoder is not part
-of it. See zerotts.voices.
+New latents are created from a reference clip by :meth:`ZeroTTS.clone_voice`
+(zerotts.cloning), which needs two graphs synthesis never loads: the voice
+encoder, and the codec's encoder half. Both are fetched on first use; cloning is
+a one-off cost per voice and generation never touches either.
 
 Sampling
 ────────
@@ -43,6 +45,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import cloning as _cloning
 from . import hub
 from . import voices as _voices
 from .audio import save_wav
@@ -66,6 +69,7 @@ class ZeroTTS:
         intra_op_num_threads: int = 4,
         codec_intra_op_num_threads: int | None = None,
         warmup: bool = True,
+        voice_encoder: str | Path | None = None,
     ):
         import onnxruntime as ort
 
@@ -128,6 +132,16 @@ class ZeroTTS:
         # and refusing to construct because of an old voice would be absurd;
         # `load_voice` is where the shape is checked.
         self._extra_voices: dict[str, Path] = _voices.installed_voices()
+
+        # Cloning state, all lazy (see `cloner`). The hub source is filled in by
+        # `from_pretrained`, so the voice encoder can be fetched from the same
+        # repo and revision the rest of the model came from.
+        self._voice_encoder_path = voice_encoder
+        self._cloner = None
+        self.hub_repo_id: str | None = None
+        self.hub_revision: str | None = None
+        self.hub_cache_dir: str | None = None
+        self.hub_local_files_only = False
         if warmup:
             self.warmup()
 
@@ -149,7 +163,13 @@ class ZeroTTS:
         model_dir = hub.resolve_model_dir(
             model_id, revision=revision, cache_dir=cache_dir,
             local_files_only=local_files_only)
-        return cls(model_dir, **kwargs)
+        tts = cls(model_dir, **kwargs)
+        if not Path(model_id).expanduser().is_dir():
+            tts.hub_repo_id = str(model_id)
+            tts.hub_revision = revision
+            tts.hub_cache_dir = cache_dir
+            tts.hub_local_files_only = local_files_only
+        return tts
 
     def warmup(self) -> None:
         """Push one dummy request through every session on the hot path, so lazy
@@ -230,6 +250,45 @@ class ZeroTTS:
         if vdir is not None:
             return _voices.load_voice_dir(vdir, name, expect_queries=self.n_voice_queries)
         return _voices.load_voice(self.voices_root, name, expect_queries=self.n_voice_queries)
+
+    # ── cloning ──────────────────────────────────────────────────────────────
+
+    def cloner(self, voice_encoder: str | Path | None = None) -> _cloning.VoiceCloner:
+        """The lazily built :class:`~zerotts.cloning.VoiceCloner`.
+
+        Lazy because it loads two graphs synthesis never needs — both downloaded
+        on first use — so an install that only speaks text pays nothing for
+        cloning being available. Kept for later calls; naming a different
+        ``voice_encoder`` rebuilds it.
+        """
+        wanted = voice_encoder or self._voice_encoder_path
+        if self._cloner is None or wanted != self._voice_encoder_path:
+            self._cloner = _cloning.VoiceCloner(
+                self, voice_encoder=wanted, providers=self.providers)
+            self._voice_encoder_path = wanted
+        return self._cloner
+
+    def clone_voice(self, ref_audio, name: str | None = None, **kwargs) -> _voices.Voice:
+        """Clone the speaker in ``ref_audio`` into a reusable voice pack.
+
+            voice = tts.clone_voice("speaker.wav", name="minhanh")
+            tts.save_audio(tts.synthesize("Xin chào.", voice="minhanh"), "out.wav")
+
+        ``ref_audio`` is an audio file path or a mono float array (at
+        ``sample_rate=``, default ``self.sample_rate``); 3 to 30 seconds of
+        clean speech is the useful range. The pack is written under
+        :data:`zerotts.voices.USER_VOICES_DIR` (or ``voices_dir=``) and shows up
+        in :meth:`list_voices` from then on, including in new processes.
+
+        See :meth:`zerotts.cloning.VoiceCloner.clone` for the other keyword
+        arguments, and that module's docstring for the audio pipeline.
+        """
+        voice_encoder = kwargs.pop("voice_encoder", None)
+        voices_dir = Path(kwargs.pop("voices_dir", None) or _cloning.default_voices_dir())
+        voice = self.cloner(voice_encoder=voice_encoder).clone(
+            ref_audio, name=name, voices_dir=voices_dir, **kwargs)
+        self._extra_voices[voice.name] = voices_dir.expanduser() / voice.name
+        return voice
 
     def resolve_voice(self, voice: str | _voices.Voice | np.ndarray | None) -> np.ndarray:
         """Latents to condition on, from a name, a Voice, a raw array, or None.

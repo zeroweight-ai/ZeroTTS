@@ -6,6 +6,7 @@ Published layout (hf.co/zeroweight-ai/ZeroTTS):
     tokenizer.json
     null_voice_emb.npy
     onnx/{text_encoder,prefix_step,local_frame_decode}.onnx
+    onnx/voice_encoder.onnx   # voice cloning only; fetched on first clone
     onnx/codec/...            # vendored MOSS decoder, Apache-2.0
     voices/index.json
     voices/<name>/{voice.npz,voice.bin,preview.wav,meta.json}
@@ -55,6 +56,12 @@ _ALLOW_PATTERNS = [
     "voices/*/preview.wav",
 ]
 
+# Voice cloning's encoder (zerotts.cloning). ~140 MB that synthesis never
+# touches, so `onnx/*` above must not pull it in for every install — it is
+# fetched on its own, the first time something is cloned.
+VOICE_ENCODER_FILE = "onnx/voice_encoder.onnx"
+_IGNORE_PATTERNS = [VOICE_ENCODER_FILE]
+
 REQUIRED_FILES = (
     "config.json",
     "null_voice_emb.npy",
@@ -87,12 +94,75 @@ def resolve_model_dir(
 
     from huggingface_hub import snapshot_download
 
+    cache_dir = cache_dir or os.environ.get("HF_HOME_MODELS")
+    if not local_files_only:
+        _check_config(str(model_id), revision, cache_dir)
+
     return Path(snapshot_download(
         repo_id=str(model_id),
         revision=revision,
+        cache_dir=cache_dir,
+        local_files_only=local_files_only,
+        **_client_info(),
+        allow_patterns=_ALLOW_PATTERNS,
+        ignore_patterns=_IGNORE_PATTERNS,
+    ))
+
+
+def _client_info() -> dict:
+    """Names this package in the Hub's User-Agent, so its traffic is
+    recognizable in the repo's access logs. No user data is in it."""
+    from . import __version__
+
+    return {"library_name": "zerotts", "library_version": __version__}
+
+
+def _check_config(repo_id: str, revision: str, cache_dir: str | None) -> None:
+    """Re-validate the cached ``config.json`` against the Hub, once per load.
+
+    This is what makes the model page's download counter follow usage. The Hub
+    counts requests to ``config.json`` and nothing else for this repo
+    (https://huggingface.co/docs/hub/models-download-stats). ``snapshot_download``
+    resolves the branch through the Hub API and then skips every cached file
+    without a request, so with it alone a machine is counted on its first
+    download and never again. ``hf_hub_download`` on a branch name sends one
+    HEAD for the file — the same thing ``transformers`` does on every
+    ``from_pretrained``.
+
+    Best effort: offline, or with the Hub down, the cached model must still
+    load, and a real problem (no such repo, no access) is reported better by the
+    ``snapshot_download`` that follows. Nothing is sent in offline mode or for a
+    cached pinned commit, which cannot have changed.
+    """
+    from huggingface_hub import hf_hub_download
+
+    try:
+        hf_hub_download(repo_id=repo_id, filename="config.json", revision=revision,
+                        cache_dir=cache_dir, **_client_info())
+    except Exception:  # noqa: BLE001 - see above; never the reason a load fails
+        pass
+
+
+def download_voice_encoder(
+    model_id: str = DEFAULT_REPO_ID,
+    revision: str | None = None,
+    cache_dir: str | None = None,
+    local_files_only: bool = False,
+) -> Path:
+    """Fetch ``onnx/voice_encoder.onnx`` from a Hugging Face model repo.
+
+    Same repo, revision and cache as :func:`resolve_model_dir`, so the file lands
+    in the snapshot the rest of the model was read from.
+    """
+    from huggingface_hub import hf_hub_download
+
+    return Path(hf_hub_download(
+        repo_id=str(model_id),
+        filename=VOICE_ENCODER_FILE,
+        revision=revision or DEFAULT_REVISION,
         cache_dir=cache_dir or os.environ.get("HF_HOME_MODELS"),
         local_files_only=local_files_only,
-        allow_patterns=_ALLOW_PATTERNS,
+        **_client_info(),
     ))
 
 

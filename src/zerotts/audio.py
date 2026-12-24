@@ -55,3 +55,39 @@ def concat_with_silence(chunks: list[np.ndarray], silence_sec: float,
             joined.append(p)
         parts = joined
     return np.concatenate(parts).astype(np.float32)[None, :]
+
+
+def trim_silence(wav: np.ndarray, top_db: float = 30.0,
+                 frame_length: int = 2048, hop_length: int = 512) -> np.ndarray:
+    """Trim leading/trailing silence from a 1-D waveform.
+
+    A librosa.effects.trim-style trimmer written in plain numpy (librosa is not
+    a dependency): slide a ``frame_length`` window every ``hop_length`` samples,
+    take each window's RMS in dB relative to the loudest one, and keep
+    everything between the first and last window within ``top_db`` of the peak.
+
+    This is the trimmer reference audio for voice cloning goes through, and it
+    matches how the training codes were extracted — a clip trimmed differently
+    encodes to different codes and clones slightly differently.
+
+    Returns the input unchanged when it is shorter than one window or
+    effectively silent.
+    """
+    if len(wav) < frame_length:
+        return wav
+    n_frames = 1 + (len(wav) - frame_length) // hop_length
+    if n_frames <= 0:
+        return wav
+    idx = np.arange(frame_length)[None, :] + hop_length * np.arange(n_frames)[:, None]
+    rms = np.sqrt(np.mean(wav[idx].astype(np.float64) ** 2, axis=1))
+    peak = rms.max()
+    if peak <= 0:
+        return wav
+    db = 20.0 * np.log10(np.maximum(rms, 1e-10) / peak)
+    non_silent = np.nonzero(db > -top_db)[0]
+    if len(non_silent) == 0:
+        return wav
+    start = int(non_silent[0]) * hop_length
+    end = min(len(wav), int(non_silent[-1]) * hop_length + frame_length)
+    trimmed = wav[start:end]
+    return trimmed if len(trimmed) > 0 else wav

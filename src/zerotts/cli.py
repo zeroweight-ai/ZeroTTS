@@ -1,16 +1,18 @@
-"""Command-line interface: ``zerotts say`` / ``zerotts voices`` / ``zerotts bench``."""
+"""Command-line interface: ``zerotts say`` / ``voices`` / ``clone`` / ``bench``."""
 
 from __future__ import annotations
 
 import argparse
 import sys
 import time
+from pathlib import Path
 
 import numpy as np
 
 from . import hub
 from .audio import concat_with_silence
 from .chunking import chunk_text, clean_segment_punctuation, normalize_punctuation
+from .cloning import default_voices_dir
 from .synthesizer import ZeroTTS
 from .text_norm import normalize_vi_text
 
@@ -82,14 +84,38 @@ def cmd_voices(a: argparse.Namespace) -> int:
     tts = ZeroTTS.from_pretrained(a.model, revision=a.revision, warmup=False)
     names = tts.list_voices()
     if not names:
-        print("No voice packs in this model directory.")
-        print("This build cannot create voices from audio — see the README "
-              "(voice cloning).")
+        print("No voice packs found. Clone one with `zerotts clone <audio.wav>`.")
         return 1
     for name in names:
         v = tts.load_voice(name)
         desc = f"  {v.description}" if v.description else ""
-        print(f"{name:20s} {v.language:4s} {v.n_voice_queries} queries{desc}")
+        origin = "cloned" if v.meta.get("cloned") else "shipped"
+        print(f"{name:20s} {v.language:4s} {v.n_voice_queries} queries  {origin}{desc}")
+    return 0
+
+
+def cmd_clone(a: argparse.Namespace) -> int:
+    """Clone a speaker into a reusable voice pack.
+
+    Loads with warmup off: cloning runs the voice encoder and the codec encoder,
+    neither of which the generation warmup touches.
+    """
+    tts = ZeroTTS.from_pretrained(a.model, revision=a.revision,
+                                  intra_op_num_threads=a.threads, warmup=False,
+                                  voice_encoder=a.voice_encoder)
+    t0 = time.perf_counter()
+    voice = tts.clone_voice(a.ref_audio, name=a.name, language=a.language,
+                            voices_dir=a.voices_dir,
+                            tags=a.tags.split(",") if a.tags else None)
+    print(f"{voice.name}  {voice.emb.shape[1]} queries from "
+          f"{voice.meta['ref_sec_encoded']}s of reference "
+          f"in {time.perf_counter() - t0:.1f}s")
+    print(f"  {Path(a.voices_dir or default_voices_dir()).expanduser() / voice.name}")
+
+    if a.say:
+        audio = tts.synthesize(a.say, voice=voice)
+        tts.save_audio(audio, a.out)
+        print(f"  {a.out}  {audio.shape[-1] / tts.sample_rate:.2f}s")
     return 0
 
 
@@ -143,6 +169,25 @@ def main(argv=None) -> int:
     voices = sub.add_parser("voices", help="List available voices.")
     _add_model_args(voices)
     voices.set_defaults(func=cmd_voices)
+
+    clone = sub.add_parser("clone", help="Clone a voice from a reference clip.")
+    clone.add_argument("ref_audio", help="Reference audio: 3-30s of clean speech.")
+    clone.add_argument("-n", "--name", default=None,
+                       help="Voice name (default: generated).")
+    clone.add_argument("--language", default="vi")
+    clone.add_argument("--tags", default=None, help="Comma-separated tags for the pack.")
+    clone.add_argument("--voices_dir", default=None,
+                       help="Where to write the pack (default: ~/.zerotts/voices, "
+                            "or $ZEROTTS_VOICES_HOME).")
+    clone.add_argument("--voice_encoder", default=None,
+                       help="Path to voice_encoder.onnx (default: downloaded from "
+                            "the model repo on first use).")
+    clone.add_argument("--say", default=None,
+                       help="Immediately synthesize this text in the new voice.")
+    clone.add_argument("-o", "--out", default="clone.wav",
+                       help="Output for --say.")
+    _add_model_args(clone)
+    clone.set_defaults(func=cmd_clone)
 
     bench = sub.add_parser("bench", help="Measure realtime factor and TTFF.")
     bench.add_argument(

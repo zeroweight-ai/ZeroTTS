@@ -74,8 +74,10 @@ def test_raw_latents_accepted(tts):
     assert audio.shape[1] > 0
 
 
-def test_no_voice_encoder_is_exposed(tts):
-    """The cloning path must be absent, not merely disabled."""
-    for attr in ("encode_voice", "encode_voice_from_codes", "voice_encoder_sess"):
-        assert not hasattr(tts, attr), f"{attr} should not exist in the OSS build"
-    assert not hasattr(tts.codec, "encode_reference")
+def test_synthesis_does_not_load_the_cloning_graphs(model_path):
+    """~185 MB of encoders that plain synthesis must never pay for."""
+    from zerotts import ZeroTTS
+
+    tts = ZeroTTS.from_pretrained(model_path, warmup=False)
+    tts.synthesize("Xin chào.", voice=None, max_frames=5)
+    assert tts._cloner is None
