@@ -64,3 +64,18 @@ jobs:
       - run: cargo clippy --release --all-targets --locked -- -D warnings
       # As with pytest above, tests that need weights skip themselves.
       - run: cargo test --release --locked
+      # `cargo install` copies only the .exe, so it must start without the DLLs
+      # that the build leaves in target/.
+      - name: Installed program needs no DirectML.dll
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo install --path . --locked --root "$env:RUNNER_TEMP\zerotts"
+          $exe = "$env:RUNNER_TEMP\zerotts\bin\zerotts.exe"
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products * -find '**\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          $needed = ((& $dumpbin /nologo /dependents $exe) -join "`n") -split 'delay load dependencies' | Select-Object -First 1
+          if ($needed -notmatch 'KERNEL32') { throw "could not read the imports: $needed" }
+          if ($needed -match 'DirectML') { throw "zerotts.exe needs DirectML.dll to start" }
+          & $exe --version
+          if ($LASTEXITCODE -ne 0) { throw "exit code $LASTEXITCODE" }

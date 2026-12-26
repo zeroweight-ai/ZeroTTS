@@ -17,6 +17,8 @@ if (EMSCRIPTEN)
     # it ggml falls back to scalar kernels and loses to onnxruntime-web.
     set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
     add_compile_options(-msimd128 -pthread -O3)
+    # The result is committed (js/public/ggml): keep the builder's paths out of it.
+    add_compile_options(-ffile-prefix-map=${CMAKE_SOURCE_DIR}/=)
 endif()
 
 add_subdirectory(vendor-ggml)
