@@ -1,6 +1,7 @@
-"""ZeroTTS inference — onnxruntime + numpy, no PyTorch anywhere.
+"""ZeroTTS inference — onnxruntime + numpy, and optionally PyTorch on a GPU.
 
-Three ONNX graphs and a two-level autoregressive loop:
+On the CPU, the default, there is no PyTorch anywhere: three ONNX graphs
+and a two-level autoregressive loop:
 
   1. ``text_encoder.onnx`` — the text ids become encoder states, once per
      utterance. Also returns the ``<soa>`` control embedding.
@@ -13,6 +14,10 @@ Three ONNX graphs and a two-level autoregressive loop:
 
 So two onnxruntime calls per audio frame. Frames come out at 12.5 Hz and are
 decoded to a waveform by the vendored MOSS codec decoder (see zerotts.codec).
+
+``device="cuda"`` swaps the three graphs for the same network in PyTorch
+(zerotts.torch_backend). The loop, the sampling, the voices and the codec are
+shared, so everything below reads the same for both.
 
 Speaker conditioning
 ────────────────────
@@ -55,6 +60,38 @@ from .tokenizer import load_tokenizer
 DEFAULT_MAX_FRAMES = 1500
 
 
+def resolve_device(device: str) -> str:
+    """``"auto"`` -> ``"cuda"`` or ``"cpu"``; anything else is checked and returned.
+
+    "auto" falls back to the CPU quietly, including when torch is not installed.
+    An explicit GPU that cannot be used is an error: the caller asked for it.
+    """
+    if device == "cpu":
+        return device
+    try:
+        import safetensors  # noqa: F401
+        import torch
+    except ImportError as e:
+        if device == "auto":
+            return "cpu"
+        raise ImportError(
+            f"device={device!r} runs on PyTorch, which is not installed. "
+            'Run: pip install "zerotts[torch]"') from e
+
+    if device == "auto":
+        return "cuda" if torch.cuda.is_available() else "cpu"
+    if torch.device(device).type == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError(
+            f"device={device!r}, but this PyTorch ({torch.__version__}) finds no CUDA GPU. "
+            "Check `nvidia-smi`, and that torch is a CUDA build "
+            "(https://pytorch.org/get-started/locally/) — or use device=\"cpu\".")
+    return device
+
+
+def _weights_for(device: str) -> str:
+    return "onnx" if device == "cpu" else "torch"
+
+
 class ZeroTTS:
     """ZeroTTS synthesizer.
 
@@ -70,30 +107,24 @@ class ZeroTTS:
         codec_intra_op_num_threads: int | None = None,
         warmup: bool = True,
         voice_encoder: str | Path | None = None,
+        device: str = "cpu",
     ):
-        import onnxruntime as ort
-
         model_dir = Path(model_dir)
         self.model_dir = model_dir
+        self.device = resolve_device(device)
+        # `providers` is for the ONNX graphs: all of them on the CPU, and with a
+        # torch device only the codec and the cloning encoders.
         self.providers = providers or ["CPUExecutionProvider"]
-        config = hub.load_config(model_dir)
+        config = hub.load_config(model_dir, weights=_weights_for(self.device))
         self.config = config
 
-        sess_options = ort.SessionOptions()
-        sess_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        sess_options.intra_op_num_threads = intra_op_num_threads
-        sess_options.inter_op_num_threads = 1
+        self._torch = None
+        if self.device == "cpu":
+            self._load_onnx(intra_op_num_threads)
+        else:
+            from .torch_backend import TorchEngine
 
-        def _session(name: str):
-            return ort.InferenceSession(
-                str(model_dir / "onnx" / name),
-                sess_options=sess_options,
-                providers=self.providers,
-            )
-
-        self.prefix_step_sess = _session("prefix_step.onnx")
-        self.local_frame_decode_sess = _session("local_frame_decode.onnx")
-        self.text_encoder_sess = _session("text_encoder.onnx")
+            self._torch = TorchEngine(model_dir, config, self.device)
 
         self.num_codebooks = int(config["num_codebooks"])
         self.codebook_size = int(config["codebook_size"])
@@ -147,6 +178,25 @@ class ZeroTTS:
 
     # ── construction ─────────────────────────────────────────────────────────
 
+    def _load_onnx(self, intra_op_num_threads: int) -> None:
+        import onnxruntime as ort
+
+        sess_options = ort.SessionOptions()
+        sess_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        sess_options.intra_op_num_threads = intra_op_num_threads
+        sess_options.inter_op_num_threads = 1
+
+        def _session(name: str):
+            return ort.InferenceSession(
+                str(self.model_dir / "onnx" / name),
+                sess_options=sess_options,
+                providers=self.providers,
+            )
+
+        self.prefix_step_sess = _session("prefix_step.onnx")
+        self.local_frame_decode_sess = _session("local_frame_decode.onnx")
+        self.text_encoder_sess = _session("text_encoder.onnx")
+
     @classmethod
     def from_pretrained(
         cls,
@@ -154,16 +204,25 @@ class ZeroTTS:
         revision: str | None = None,
         cache_dir: str | None = None,
         local_files_only: bool = False,
+        device: str = "cpu",
         **kwargs,
     ) -> ZeroTTS:
         """Load from a Hugging Face repo id or a local directory.
 
             tts = ZeroTTS.from_pretrained("zeroweight-ai/ZeroTTS")
+            tts = ZeroTTS.from_pretrained("zeroweight-ai/ZeroTTS", device="cuda")
+
+        ``device``: ``"cpu"`` runs the ONNX graphs; ``"cuda"`` (or ``"cuda:1"``)
+        runs the PyTorch weights and needs ``pip install "zerotts[torch]"``;
+        ``"auto"`` is ``"cuda"`` where that would work and ``"cpu"`` elsewhere.
+        Only the weights the device needs are downloaded.
         """
+        # Before the download: a device that cannot work should not cost 900 MB.
+        device = resolve_device(device)
         model_dir = hub.resolve_model_dir(
             model_id, revision=revision, cache_dir=cache_dir,
-            local_files_only=local_files_only)
-        tts = cls(model_dir, **kwargs)
+            local_files_only=local_files_only, weights=_weights_for(device))
+        tts = cls(model_dir, device=device, **kwargs)
         if not Path(model_id).expanduser().is_dir():
             tts.hub_repo_id = str(model_id)
             tts.hub_revision = revision
@@ -184,7 +243,7 @@ class ZeroTTS:
         _ctrl, codes = self._local_decode_frame(
             h, forbid_eoa=True, text_temperature=1.0, text_topk=50,
             audio_temperature=0.8, audio_topk=25, audio_topp=0.95,
-            audio_repetition_penalty=1.2, seen_mask=seen, cfg_scale=1.0)
+            audio_repetition_penalty=1.2, seen_mask=seen, cfg_scale=1.0, state=packed_kv)
         self._prefix_step_frame(
             codes[:, None, :], np.array([0], dtype=np.int64), packed_kv, full_valid,
             n_voice=self.null_voice_emb.shape[1],
@@ -311,6 +370,9 @@ class ZeroTTS:
                           voice_emb: np.ndarray):
         """Cold start: build the [voice | soa] prefix from an empty KV cache.
 
+        With a torch device, ``packed_kv`` is the engine's own state for the
+        utterance and the last three values are None: it holds them itself.
+
         ``voice_emb`` (B, V, d) sets the batch — B=1 normally, B=2 for CFG
         ([conditional; unconditional]). text_ids is broadcast to match, since
         only the voice differs between guidance branches.
@@ -318,6 +380,9 @@ class ZeroTTS:
         Returns (h (B, d) predicting frame 0, packed_kv, full_valid,
         cross_kv, text_valid).
         """
+        if self._torch is not None:
+            return (*self._torch.start(text_ids, voice_emb), None, None, None)
+
         B = voice_emb.shape[0]
         V = voice_emb.shape[1]
         L = text_ids.shape[1]
@@ -369,6 +434,9 @@ class ZeroTTS:
         The frame is tiled across the guidance batch: one sampled frame is the
         history BOTH branches continue from.
         """
+        if self._torch is not None:
+            return self._torch.advance(frame_codes[:, 0], packed_kv), packed_kv, None
+
         B = packed_kv.shape[2]
         if frame_codes.shape[0] != B:
             frame_codes = np.broadcast_to(frame_codes, (B,) + frame_codes.shape[1:])
@@ -395,7 +463,7 @@ class ZeroTTS:
 
     def _local_decode_frame(self, h, forbid_eoa, text_temperature, text_topk,
                             audio_temperature, audio_topk, audio_topp,
-                            audio_repetition_penalty, seen_mask, cfg_scale=1.0):
+                            audio_repetition_penalty, seen_mask, cfg_scale=1.0, state=None):
         """Decode one frame from the global hidden — one call to the fused graph.
 
         h is (1, d) with no guidance, (2, d) = [conditional; unconditional] with
@@ -407,25 +475,38 @@ class ZeroTTS:
         hidden and are the model's own trailing frame, which the caller may keep.
         """
         K = self.num_codebooks
+        text_topk = text_topk if text_topk and text_topk > 0 else self.codebook_size
+        audio_topk = audio_topk if audio_topk and audio_topk > 0 else self.codebook_size
+        # Drawn here, in this order, so a seed means the same thing on any device.
+        ctrl_random_u = np.random.random(1).astype(np.float32)
+        audio_random_u = np.random.random((1, K)).astype(np.float32)
+
+        if self._torch is not None:
+            # `state` is the engine's; it keeps the repetition history there.
+            is_eoa, codes = self._torch.decode_frame(
+                h, state, forbid_eoa=bool(forbid_eoa),
+                text_temperature=text_temperature, text_topk=text_topk,
+                audio_temperature=audio_temperature, audio_topk=audio_topk,
+                audio_topp=audio_topp, audio_repetition_penalty=audio_repetition_penalty,
+                cfg_scale=cfg_scale, ctrl_random_u=ctrl_random_u,
+                audio_random_u=audio_random_u)
+            return (self.eoa_id if is_eoa else self.slot_id), codes
+
         is_eoa, codes = self.local_frame_decode_sess.run(
             None,
             {
                 "global_hidden": h.astype(np.float32, copy=False),
                 "forbid_eoa": np.array([bool(forbid_eoa)], dtype=bool),
                 "text_temperature": np.array([text_temperature], dtype=np.float32),
-                "text_topk": np.array(
-                    [text_topk if text_topk and text_topk > 0 else self.codebook_size],
-                    dtype=np.int64),
+                "text_topk": np.array([text_topk], dtype=np.int64),
                 "audio_temperature": np.array([audio_temperature], dtype=np.float32),
-                "audio_topk": np.array(
-                    [audio_topk if audio_topk and audio_topk > 0 else self.codebook_size],
-                    dtype=np.int64),
+                "audio_topk": np.array([audio_topk], dtype=np.int64),
                 "audio_topp": np.array([audio_topp], dtype=np.float32),
                 "audio_repetition_penalty": np.array(
                     [audio_repetition_penalty], dtype=np.float32),
                 "seen_mask": seen_mask,
-                "ctrl_random_u": np.random.random(1).astype(np.float32),
-                "audio_random_u": np.random.random((1, K)).astype(np.float32),
+                "ctrl_random_u": ctrl_random_u,
+                "audio_random_u": audio_random_u,
                 "cfg_scale": np.array([cfg_scale], dtype=np.float32),
             },
         )
@@ -480,7 +561,7 @@ class ZeroTTS:
                 audio_temperature=audio_temperature, audio_topk=audio_topk,
                 audio_topp=audio_topp,
                 audio_repetition_penalty=audio_repetition_penalty,
-                seen_mask=seen_mask, cfg_scale=cfg_scale)
+                seen_mask=seen_mask, cfg_scale=cfg_scale, state=packed_kv)
             if tail_left is None and ctrl == self.eoa_id:
                 tail_left = max(0, int(eoa_extra_frames))
             if (tail_left is not None and tail_left <= 0) or t >= max_frames:
