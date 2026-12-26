@@ -61,6 +61,28 @@ fn text_splitting_matches_python() {
     }
 }
 
+/// The same cases that hold the browser demo's normalizer to Python's.
+#[test]
+fn text_normalization_matches_python() {
+    let repo = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+    let cases = std::fs::read(format!("{repo}/js/test/cases.json")).unwrap();
+    let cases: Vec<Value> = serde_json::from_slice(&cases).unwrap();
+    assert!(cases.len() > 1000);
+    for case in cases {
+        let input = case["in"].as_str().unwrap();
+        assert_eq!(
+            text::normalize_vi_text(input),
+            case["expected"],
+            "{input:?}"
+        );
+    }
+    // The crate carries its own copy, to be complete when packaged.
+    let table = std::fs::read_to_string(format!(
+        "{repo}/src/zerotts/text_norm/data/abbreviations.txt"
+    ));
+    assert!(table.unwrap() == include_str!("../data/abbreviations.txt"));
+}
+
 #[test]
 fn resampling_matches_scipy() {
     for case in cases("resampling") {

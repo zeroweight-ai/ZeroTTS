@@ -54,7 +54,10 @@ tts.synthesize_stream("Hôm nay trời đẹp quá.", &voice, &options, |chunk| 
 })?;
 ```
 
-Split long text with `zerotts::text::segment` and synthesize each part.
+The command line reads numbers, dates and acronyms as Vietnamese words, like the
+Python one (`--no_text_norm` turns it off). The library does not do it by itself:
+call `zerotts::text::normalize_vi_text` first. Split long text with
+`zerotts::text::segment` and synthesize each part.
 
 ## Speed
 
@@ -90,8 +93,6 @@ and set `ORT_DYLIB_PATH` to the library file from an
 
 ## Differences from the Python package
 
-- No Vietnamese text normalizer. The Python CLI rewrites numbers and dates before
-  synthesis; here the model reads them as written.
 - Voice packs in `.zip` form cannot be installed.
 - CPU only.
 - There is no built-in ONNX Runtime for Intel Macs. Use `load-dynamic`.
