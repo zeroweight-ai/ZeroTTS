@@ -2,9 +2,8 @@
 generation. Kept UI-framework-agnostic so app.py just calls into here.
 
 Speaker conditioning is a precomputed voice pack's latents, or the model's
-learned unconditional prefix. There is no cloning in this package — but a pack
-fitted elsewhere (zeroweight.ai hands one out as a zip) is a drop-in, and
-``add_voices`` is what the UI calls to take one.
+learned unconditional prefix. The UI adds packs with ``clone_voice``, from a
+reference clip, and ``add_voices``, from a zip downloaded from zeroweight.ai.
 """
 
 from __future__ import annotations
@@ -145,6 +144,23 @@ def add_voices(path: str) -> tuple:
         f"✅ Đã nạp {len(names)} giọng: " + ", ".join(names)
         + ". Giọng đã được lưu lại — lần sau mở web là có sẵn."
     )
+
+
+def clone_voice(ref_audio: str | None, name: str) -> tuple:
+    """Clone the speaker of an audio file into an installed voice.
+
+    Returns ``(voice id or None, message)`` and, like :func:`add_voices`, never
+    raises.
+    """
+    if not ref_audio:
+        return None, "Hãy chọn hoặc ghi âm một đoạn giọng nói trước."
+    display_name = (name or "").strip() or "Giọng của tôi"
+    try:
+        voice = get_tts().clone_voice(
+            ref_audio, name=display_name, display_name=display_name)
+    except Exception as exc:
+        return None, f"Không nhân bản được: {exc}"
+    return voice.name, f"✅ Đã nhân bản giọng {display_name}."
 
 
 def voice_choices(selected_tags=None) -> list:

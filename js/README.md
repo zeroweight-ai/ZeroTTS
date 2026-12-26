@@ -64,6 +64,9 @@ produces.
 | `src/chunking.ts` | long-form segmentation, port of `zerotts.chunking` |
 | `src/textNorm.ts` | Vietnamese text normalization, port of `zerotts.text_norm` |
 | `src/codec.ts` | MOSS decoder: batch + KV-cached streaming |
+| `src/cloning.ts` | voice cloning, port of `zerotts.cloning` |
+| `src/reference.ts` | resample and trim the clip, port of `zerotts.audio` |
+| `src/refInput.ts` | read the clip from a file or the microphone |
 | `src/tokenizer.ts` | BPE over `tokenizer.json` |
 | `src/loader.ts` | create sessions from the downloaded graphs |
 | `src/repo.ts` | resolve repo URLs, size the download, load voices |
@@ -101,7 +104,11 @@ when it is off.)
 
 ## Your own voices
 
-The voice card's second tab, **Nhập giọng của bạn**, takes the `.zip` a
+**Nhân bản giọng** clones a voice from an uploaded or recorded clip. The two
+encoders it needs (~185 MB) download on the first clone. The clip is processed in
+the page and never uploaded.
+
+**Nhập file .zip** takes the `.zip` a
 [platform.zeroweight.ai](https://platform.zeroweight.ai/audio) voice downloads
 as. Drop it on the page — no unzipping — and the voice joins the picker under
 its own group.
@@ -127,8 +134,6 @@ they would generate cleanly in a voice that is nobody's. See
 
 ## Parity checks
 
-Two, both of which have caught real bugs:
-
 **Frame codes vs. Python** — the end-to-end one. Sampling happens inside
 `local_frame_decode.onnx` and takes its random draws as graph *inputs*, so the
 caller owns the randomness and an exact cross-language comparison is possible:
@@ -151,6 +156,13 @@ about each other. An fp32 GGUF must reproduce the ONNX frame codes exactly:
 ```bash
 npm install --no-save onnxruntime-node
 npm run parity:ggml
+```
+
+**Preparing a clip to clone vs. Python** — `npm run parity:reference`, which CI
+runs. After changing `zerotts.audio`, regenerate its answers:
+
+```bash
+python test/gen_reference.py > test/reference.json
 ```
 
 ## Normalizer parity

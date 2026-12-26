@@ -98,6 +98,10 @@ The pack is written to `~/.zerotts/voices/<name>/` (`ZEROTTS_VOICES_HOME`, or
 Cloning to an existing name overwrites it, so you can re-clone a voice from a
 better clip.
 
+The Gradio app and the browser demo clone too, in the voice picker's **Nhân bản
+giọng** tab. The Gradio app saves the voice in the same directory as above. The
+browser demo keeps it in the browser, and the clip never leaves the machine.
+
 ### What cloning does
 
 ```
@@ -150,7 +154,7 @@ something to repeat on every run.
 
 ### Gradio demo
 
-Open the voice picker's second tab, **Nhập giọng của bạn**, and drop the `.zip`
+Open the voice picker's last tab, **Nhập file .zip**, and drop the `.zip`
 on it. The voice is installed, selected, and in the picker from then on. To
 install one at startup instead:
 
@@ -160,7 +164,7 @@ python webui/app.py --voice ~/Downloads/my-speaker.zip     # repeatable
 
 ### Browser demo
 
-Same place — the voice card's **Nhập giọng của bạn** tab — and the same gesture:
+Same place — the voice card's **Nhập file .zip** tab — and the same gesture:
 drop the `.zip` on it, or click to pick it. The file is read in the page;
 nothing is uploaded. The voice is kept in IndexedDB, so it is in the picker on
 the next visit too, and each one has an × to remove it again.

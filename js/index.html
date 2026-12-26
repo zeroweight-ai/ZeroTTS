@@ -313,11 +313,7 @@
           </a>
         </div>
         <p class="foot">
-          <strong>Nhân bản giọng nói (voice cloning)</strong> không có trong bản mã
-          nguồn mở — bộ mã hoá giọng chưa được phát hành. Nhân bản giọng ở
-          <a href="https://zeroweight.ai">zeroweight.ai</a>, tải thư mục giọng về,
-          rồi kéo thả vào tab <strong>Nhập giọng của bạn</strong> bên phải. Xem thêm
-          <a href="https://github.com/zeroweight-ai/ZeroTTS">kho mã nguồn</a>.
+          <a href="https://github.com/zeroweight-ai/ZeroTTS">Mã nguồn trên GitHub</a>
         </p>
       </section>
     </div>
@@ -325,14 +321,15 @@
     <div class="col-side">
       <section class="card">
         <h2>Giọng đọc</h2>
-        <!-- Two tabs rather than two cards: choosing a voice and importing one
-             are the same job at different moments, and the imported voice
-             appears in the picker behind the tab it was imported from. -->
+        <!-- Tabs rather than cards: a cloned or imported voice appears in the
+             picker on the first tab. -->
         <div class="tabs" role="tablist">
           <button id="tab-pick" class="tab on" role="tab"
                   aria-selected="true" aria-controls="panel-pick">Chọn giọng</button>
+          <button id="tab-clone" class="tab" role="tab"
+                  aria-selected="false" aria-controls="panel-clone">Nhân bản giọng</button>
           <button id="tab-import" class="tab" role="tab"
-                  aria-selected="false" aria-controls="panel-import">Nhập giọng của bạn</button>
+                  aria-selected="false" aria-controls="panel-import">Nhập file .zip</button>
         </div>
 
         <div id="panel-pick" role="tabpanel" aria-labelledby="tab-pick">
@@ -340,6 +337,32 @@
           <select id="voice" disabled><option value="">(hãy tải mô hình trước)</option></select>
           <p class="note" id="voice-meta" style="margin: .45rem 0 .4rem;"></p>
           <audio id="preview" controls preload="none" style="display: none;"></audio>
+        </div>
+
+        <div id="panel-clone" role="tabpanel" aria-labelledby="tab-clone" hidden>
+          <p class="hint">
+            Dùng 3–30 giây giọng nói rõ ràng của một người, không nhạc nền.
+            Chỉ nhân bản giọng khi bạn được người đó cho phép.
+          </p>
+          <label id="ref-drop" class="drop" for="ref-file">
+            <svg class="i" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 16V4m0 0 4.5 4.5M12 4 7.5 8.5M4 16v2.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V16" />
+            </svg>
+            <span><strong>Kéo thả file âm thanh vào đây</strong><br />hoặc bấm để chọn file</span>
+          </label>
+          <input id="ref-file" type="file" accept="audio/*,.m4a" hidden />
+          <button id="ref-record" type="button" style="margin: .55rem 0;">●  Ghi âm</button>
+          <audio id="ref-audio" controls style="display: none; margin-bottom: .55rem;"></audio>
+          <label for="clone-name">Tên giọng (trùng tên sẽ ghi đè)</label>
+          <input id="clone-name" value="Giọng của tôi" maxlength="60" />
+          <div class="actions" style="margin-top: .7rem;">
+            <button id="clone" class="primary" disabled>Hãy tải mô hình trước</button>
+          </div>
+          <p class="note" id="clone-status" role="status" style="margin: .55rem 0 0;"></p>
+          <p class="note" style="margin: .5rem 0 0;">
+            Mọi thứ chạy ngay trong trình duyệt — đoạn ghi âm không được tải lên đâu cả.
+            Lần đầu sẽ tải thêm khoảng 185 MB.
+          </p>
         </div>
 
         <div id="panel-import" role="tabpanel" aria-labelledby="tab-import" hidden>

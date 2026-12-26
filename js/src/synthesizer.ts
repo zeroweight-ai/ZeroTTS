@@ -368,6 +368,11 @@ export class ZeroTTSBrowser {
       frames.push(f);
     }
     if (!frames.length) return new Float32Array(0);
+    return this.decodeFrames(frames);
+  }
+
+  /** Frames of codes -> mono audio. */
+  decodeFrames(frames: (BigInt64Array | Int32Array)[]): Promise<Float32Array> {
     return this.codec.decode(...packFrames(frames, this.numCodebooks));
   }
 

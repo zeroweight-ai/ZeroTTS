@@ -14,6 +14,7 @@
  */
 
 import { clearCache } from './cache';
+import { cloneVoice } from './cloning';
 import { loadModel } from './loader';
 import {
   Backend, DEFAULT_BACKEND, defaultRepo, downloadInfo, loadVoice, repoBaseUrl,
@@ -135,6 +136,13 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       }
       case 'generate': {
         await generate(id, message.params);
+        break;
+      }
+      case 'clone': {
+        if (!tts) throw new Error('model is not loaded');
+        const value = await cloneVoice(tts, message.wav,
+          (progress) => post({ type: 'progress', id, progress }));
+        post({ type: 'result', id, value }, [value.emb.buffer, value.preview.buffer]);
         break;
       }
     }

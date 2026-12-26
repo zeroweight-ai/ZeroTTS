@@ -1,8 +1,8 @@
 /**
  * MOSS-Audio-Tokenizer-Nano decoder — codes to waveform.
  *
- * Port of zerotts/codec.py. Decoder only; the encoder graph is not shipped
- * (it exists for voice cloning, which this release does not do).
+ * Port of zerotts/codec.py. Decoder only; the encoder is used once per cloned
+ * voice, in cloning.ts.
  *
  * Three things differ from the TTS graphs and cause most porting bugs:
  *   - every integer tensor here is int32, NOT int64

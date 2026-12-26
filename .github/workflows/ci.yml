@@ -46,6 +46,9 @@ jobs:
       # rules; only this keeps them in step.
       - run: npm run parity
         working-directory: js
+      # Same for the preparation of a clip to clone.
+      - run: npm run parity:reference
+        working-directory: js
 
   rust:
     strategy:
