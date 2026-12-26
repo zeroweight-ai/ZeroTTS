@@ -27,6 +27,10 @@ enum Command {
         /// Voice name. Omit for the model's unconditional voice.
         #[arg(short, long)]
         voice: Option<String>,
+        /// Read numbers, dates and acronyms as written, e.g. for text that is not
+        /// Vietnamese.
+        #[arg(long)]
+        no_text_norm: bool,
         /// Split long text into segments and join the audio.
         #[arg(long)]
         chunk: bool,
@@ -169,6 +173,7 @@ fn main() -> Result<()> {
             text,
             out,
             voice,
+            no_text_norm,
             chunk,
             max_chunk_sec,
             gap_sec,
@@ -180,6 +185,9 @@ fn main() -> Result<()> {
             if text == "-" {
                 text.clear();
                 std::io::stdin().read_to_string(&mut text)?;
+            }
+            if !no_text_norm {
+                text = text::normalize_vi_text(&text);
             }
             let segments = if chunk {
                 text::segment(&text, max_chunk_sec)

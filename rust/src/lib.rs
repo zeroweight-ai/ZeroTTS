@@ -29,6 +29,7 @@ mod pool;
 mod rng;
 mod synth;
 pub mod text;
+mod text_norm;
 mod tokenizer;
 mod voices;
 

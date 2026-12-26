@@ -1,6 +1,8 @@
 //! Splitting long text into utterances the model can speak. A port of
 //! `zerotts/chunking.py`; the fixtures in `tests/` hold the two together.
 
+pub use crate::text_norm::normalize_vi_text;
+
 const CHARS_PER_SEC: f64 = 15.0;
 
 /// Characters that already end or pause a clause, so a line break after one
