@@ -9,6 +9,7 @@
  */
 
 import { DownloadProgress } from './cache';
+import type { CloneResult } from './cloning';
 import type { Backend } from './repo';
 import {
   GenerateParams, LoadedInfo, WorkerRequest, WorkerResponse,
@@ -83,6 +84,10 @@ export class TtsWorker {
     backend?: Backend, gguf?: string,
   ): Promise<LoadedInfo> {
     return this.request({ type: 'load', id: this.nextId++, repo, backend, gguf }, { onProgress });
+  }
+
+  clone(wav: Float32Array, onProgress?: (p: DownloadProgress) => void): Promise<CloneResult> {
+    return this.request({ type: 'clone', id: this.nextId++, wav }, { onProgress });
   }
 
   /**

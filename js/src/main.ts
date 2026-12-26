@@ -21,6 +21,7 @@ import {
 } from './repo';
 import { loadSampleTexts } from './samples';
 import { StreamPlayer, toWavBlob } from './player';
+import { decodeReference, startRecording } from './refInput';
 import { LocalVoice, readVoiceZip } from './voicePack';
 import { deleteVoice, loadVoices, saveVoice } from './voiceStore';
 import { TtsWorker } from './workerClient';
@@ -56,13 +57,22 @@ const els = {
   preview: $<HTMLAudioElement>('preview'),
   voiceMeta: $<HTMLParagraphElement>('voice-meta'),
   tabPick: $<HTMLButtonElement>('tab-pick'),
+  tabClone: $<HTMLButtonElement>('tab-clone'),
   tabImport: $<HTMLButtonElement>('tab-import'),
   panelPick: $<HTMLDivElement>('panel-pick'),
+  panelClone: $<HTMLDivElement>('panel-clone'),
   panelImport: $<HTMLDivElement>('panel-import'),
   voiceDrop: $<HTMLLabelElement>('voice-drop'),
   voiceZip: $<HTMLInputElement>('voice-zip'),
   voiceLoadStatus: $<HTMLParagraphElement>('voice-load-status'),
   voiceList: $<HTMLDivElement>('voice-list'),
+  refDrop: $<HTMLLabelElement>('ref-drop'),
+  refFile: $<HTMLInputElement>('ref-file'),
+  refRecord: $<HTMLButtonElement>('ref-record'),
+  refAudio: $<HTMLAudioElement>('ref-audio'),
+  cloneName: $<HTMLInputElement>('clone-name'),
+  clone: $<HTMLButtonElement>('clone'),
+  cloneStatus: $<HTMLParagraphElement>('clone-status'),
   segments: $<HTMLPreElement>('segments'),
   result: $<HTMLAudioElement>('result'),
   livePill: $<HTMLDivElement>('live-pill'),
@@ -200,6 +210,7 @@ els.load.addEventListener('click', async () => {
     status(`Ready — ${voices.voices.length} voice(s), ${sampleRate / 1000} kHz.`);
     els.voice.disabled = false;
     els.generate.disabled = false;
+    updateCloneUi();
     els.load.textContent = '✓  Đã tải mô hình';
   } catch (error) {
     progress(null);
@@ -215,6 +226,7 @@ els.generate.addEventListener('click', async () => {
   if (!text) { status('Hãy nhập văn bản trước.'); return; }
 
   els.generate.disabled = true;
+  updateCloneUi();
   els.stop.disabled = false;
   els.download.style.display = 'none';
   stopped = false;
@@ -305,6 +317,7 @@ els.generate.addEventListener('click', async () => {
   } finally {
     live(false);
     els.generate.disabled = false;
+    updateCloneUi();
     els.stop.disabled = true;
     cancelRun = null;
   }
@@ -420,24 +433,29 @@ async function updateVoiceUi(): Promise<void> {
 // ── the user's own voices ───────────────────────────────────────────────────
 
 /**
- * The voice card's two tabs.
+ * The voice card's tabs.
  *
- * Picking is the default and the common act; importing is the once-per-voice
- * one, so it sits behind a tab rather than taking a card of its own next to the
- * picker it feeds.
+ * Picking is the default and the common act; cloning and importing are the
+ * once-per-voice ones, so they sit behind tabs rather than taking cards of their
+ * own next to the picker they feed.
  */
-function showVoiceTab(tab: 'pick' | 'import'): void {
-  const importing = tab === 'import';
-  els.panelPick.hidden = importing;
-  els.panelImport.hidden = !importing;
-  els.tabPick.classList.toggle('on', !importing);
-  els.tabImport.classList.toggle('on', importing);
-  els.tabPick.setAttribute('aria-selected', String(!importing));
-  els.tabImport.setAttribute('aria-selected', String(importing));
+const voiceTabs = {
+  pick: [els.tabPick, els.panelPick],
+  clone: [els.tabClone, els.panelClone],
+  import: [els.tabImport, els.panelImport],
+} as const;
+
+function showVoiceTab(tab: keyof typeof voiceTabs): void {
+  for (const [name, [button, panel]] of Object.entries(voiceTabs)) {
+    panel.hidden = name !== tab;
+    button.classList.toggle('on', name === tab);
+    button.setAttribute('aria-selected', String(name === tab));
+  }
 }
 
-els.tabPick.addEventListener('click', () => showVoiceTab('pick'));
-els.tabImport.addEventListener('click', () => showVoiceTab('import'));
+for (const name of Object.keys(voiceTabs) as (keyof typeof voiceTabs)[]) {
+  voiceTabs[name][0].addEventListener('click', () => showVoiceTab(name));
+}
 
 /** The picker value an installed voice gets. Namespaced so a voice called
  *  `maichi` cannot be confused with the shipped pack of that name. */
@@ -598,30 +616,104 @@ els.voiceZip.addEventListener('change', () => {
   acceptDropped(files);
 });
 
-// The whole card is the drop target, not just the button inside it: a file
-// aimed at a 200px label and released 10px off would otherwise navigate the
-// tab to the zip.
-for (const type of ['dragenter', 'dragover'] as const) {
-  els.voiceDrop.addEventListener(type, (event) => {
-    event.preventDefault();
-    els.voiceDrop.classList.add('over');
-  });
+function onDrop(target: HTMLElement, accept: (files: File[]) => void): void {
+  for (const type of ['dragenter', 'dragover'] as const) {
+    target.addEventListener(type, () => target.classList.add('over'));
+  }
+  for (const type of ['dragleave', 'dragend', 'drop'] as const) {
+    target.addEventListener(type, () => target.classList.remove('over'));
+  }
+  target.addEventListener('drop', (event) => accept([...(event.dataTransfer?.files ?? [])]));
 }
-for (const type of ['dragleave', 'dragend'] as const) {
-  els.voiceDrop.addEventListener(type, () => els.voiceDrop.classList.remove('over'));
+onDrop(els.voiceDrop, acceptDropped);
+// A file dropped anywhere on the page opens in the tab by default, which loses
+// whatever was typed.
+for (const type of ['dragenter', 'dragover', 'drop'] as const) {
+  window.addEventListener(type, (event) => event.preventDefault());
 }
-els.voiceDrop.addEventListener('drop', (event) => {
-  event.preventDefault();
-  els.voiceDrop.classList.remove('over');
-  acceptDropped([...(event.dataTransfer?.files ?? [])]);
+
+// ── cloning ──────────────────────────────────────────────────────────────────
+
+let reference: Blob | null = null;
+let recording: { stop: () => void } | null = null;
+let cloning = false;
+
+/** Cloning and generating share one worker, so only one runs at a time. */
+function updateCloneUi(): void {
+  els.clone.disabled = !player || !reference || cloning || els.generate.disabled;
+  els.clone.textContent = player ? 'Nhân bản giọng' : 'Hãy tải mô hình trước';
+}
+
+function setReference(clip: Blob): void {
+  if (reference) URL.revokeObjectURL(els.refAudio.src);
+  reference = clip;
+  els.refAudio.src = URL.createObjectURL(clip);
+  els.refAudio.style.display = 'block';
+  if (!cloning) els.cloneStatus.textContent = '';
+  updateCloneUi();
+}
+
+els.refFile.addEventListener('change', () => {
+  const file = els.refFile.files?.[0];
+  els.refFile.value = '';
+  if (file) setReference(file);
 });
-// A file dropped anywhere else on the page still opens in the tab by default,
-// which loses whatever was typed. Swallow it.
-for (const type of ['dragover', 'drop'] as const) {
-  window.addEventListener(type, (event) => {
-    if (!els.voiceDrop.contains(event.target as Node)) event.preventDefault();
-  });
-}
+onDrop(els.refDrop, ([file]) => { if (file) setReference(file); });
+
+els.refRecord.addEventListener('click', async () => {
+  if (recording) { recording.stop(); return; }
+  els.refRecord.disabled = true;  // until the permission prompt is answered
+  try {
+    const { stop, clip } = await startRecording();
+    recording = { stop };
+    els.refRecord.disabled = false;
+    els.refRecord.textContent = '■  Dừng ghi âm';
+    setReference(await clip);
+  } catch (error) {
+    els.cloneStatus.textContent = `Không ghi âm được: ${(error as Error).message}`;
+  } finally {
+    recording = null;
+    els.refRecord.disabled = false;
+    els.refRecord.textContent = '●  Ghi âm';
+  }
+});
+
+els.clone.addEventListener('click', async () => {
+  if (!reference) return;
+  const displayName = els.cloneName.value.trim() || 'Giọng của tôi';
+  cloning = true;
+  els.generate.disabled = true;
+  updateCloneUi();
+  try {
+    els.cloneStatus.textContent = 'Đang đọc đoạn ghi âm…';
+    const wav = await decodeReference(reference);
+    const { emb, preview } = await tts.clone(wav, (p) => {
+      els.cloneStatus.textContent = p.overallLoaded < p.overallTotal
+        ? `Đang tải bộ mã hoá giọng — ${mb(p.overallLoaded)} / ${mb(p.overallTotal)}`
+        : 'Đang nhân bản giọng…';
+    });
+    const voice: LocalVoice = {
+      name: displayName, displayName, language: 'vi', tags: ['cloned'],
+      emb, preview: toWavBlob(preview, sampleRate),
+    };
+    const value = localValue(voice.name);
+    forgetLocalVoice(value);  // cloning to the same name replaces the voice
+    localVoices.set(value, voice);
+    await saveVoice(voice);
+    renderVoiceOptions();
+    renderVoiceList();
+    els.voice.value = value;
+    await updateVoiceUi();
+    els.cloneStatus.textContent = `✅ Đã nhân bản giọng ${displayName}.`;
+    showVoiceTab('pick');
+  } catch (error) {
+    els.cloneStatus.textContent = `Không nhân bản được: ${(error as Error).message}`;
+  } finally {
+    cloning = false;
+    els.generate.disabled = false;
+    updateCloneUi();
+  }
+});
 
 // ── the two list panels ──────────────────────────────────────────────────────
 

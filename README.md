@@ -202,6 +202,9 @@ zerotts clone speaker.wav --name minhanh --say "Xin chào các bạn." -o minhan
 zerotts say "Một câu khác." --voice minhanh -o another.wav
 ```
 
+Or without code: both the [Web UI](#web-ui) and the [browser demo](#browser-demo)
+have a **Nhân bản giọng** tab that clones an uploaded or recorded clip.
+
 The pack is saved to `~/.zerotts/voices/minhanh/` (override with
 `ZEROTTS_VOICES_HOME` or `voices_dir=`), so `voice="minhanh"` keeps working in every
 later session, with no need to clone again. Cloning the same name again
@@ -237,7 +240,7 @@ tts.add_voices("my-voice.zip")   # once, ever
 tts.synthesize("Xin chào.", voice="my-voice")
 ```
 
-Both demos have it as the voice picker's second tab, **Nhập giọng của bạn** —
+Both demos have it as the voice picker's last tab, **Nhập file .zip** —
 drop the zip on it and the voice is installed, selected, and there again next
 time. The Gradio server can start with one: `python webui/app.py --voice
 ~/Downloads/my-voice.zip`. Details and the pack format:
@@ -268,7 +271,7 @@ python webui/app.py                       # http://localhost:7860
 python webui/app.py --model ./local_dir   # a local model directory
 ```
 
-Voice picker, streaming playback, long-form segmentation, and the generation
+Voice picker and cloning, streaming playback, long-form segmentation, and the generation
 settings above.
 
 ## Browser demo

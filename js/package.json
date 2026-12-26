@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "parity": "node --loader ./test/ts-loader.mjs test/parity.mjs",
+    "parity:reference": "node --loader ./test/ts-loader.mjs test/reference.mjs",
     "parity:ggml": "node --loader ./test/ts-loader.mjs test/ggml-parity.mjs dist/model ../cpp/models/zerotts-f32.gguf"
   },
   "dependencies": {

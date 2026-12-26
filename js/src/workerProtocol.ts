@@ -49,6 +49,8 @@ export type WorkerRequest =
   | { type: 'clearCache'; id: number }
   | { type: 'load'; id: number; repo: string; backend?: Backend; gguf?: string }
   | { type: 'generate'; id: number; params: GenerateParams }
+  /** Clones the speaker of a mono 24 kHz clip; the result is a `CloneResult`. */
+  | { type: 'clone'; id: number; wav: Float32Array }
   /** Cancels the in-flight `generate` whose id is `target`. */
   | { type: 'cancel'; id: number; target: number };
 

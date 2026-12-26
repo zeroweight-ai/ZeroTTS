@@ -62,6 +62,7 @@ loaded lazily after the two hot-path graphs and does not delay the first audio.
 js/src/
   synthesizer.ts   the two-calls-per-frame loop (see docs/RUNTIME.md)
   codec.ts         MOSS decoder: batch + KV-cached streaming
+  cloning.ts       clip -> voice latents (port of zerotts.cloning)
   tokenizer.ts     BPE over tokenizer.json
   chunking.ts      long-form segmentation (port of zerotts.chunking)
   loader.ts        create sessions from the downloaded graphs

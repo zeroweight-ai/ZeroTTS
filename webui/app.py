@@ -11,12 +11,10 @@ sampler knob. Everything technical — sampling parameters, the run log, the
 segments actually sent to the model — lives under "Tuỳ chọn nâng cao".
 
 Voice selection is a picker over the precomputed voice packs shipped with the
-weights, plus any the user has installed — including voices cloned with
-`zerotts clone` / `ZeroTTS.clone_voice`, which land in the same install
-directory. There is no "upload a reference clip" control here yet. What the
-picker's second tab takes is the .zip a zeroweight.ai voice downloads as, which
-it unpacks into the install directory so it is simply there next time. See
-docs/VOICES.md.
+weights, plus any the user has installed. The tabs beside the picker install one:
+by cloning a reference clip, or from the .zip a zeroweight.ai voice downloads as.
+Both land where `zerotts clone` puts its voices, so they are there next time too.
+See docs/VOICES.md.
 """
 
 from __future__ import annotations
@@ -63,6 +61,12 @@ USER_VOICE_HELP = (
     "**2.** Kéo thả file `.zip` vừa tải vào ô dưới đây. "
     "Không cần giải nén — mọi thứ còn lại tự động.\n\n"
     "Giọng được lưu vào máy, nên lần sau mở lại là đã có sẵn trong danh sách."
+)
+
+CLONE_HELP = (
+    "Dùng 3–30 giây giọng nói rõ ràng của một người, không nhạc nền. "
+    "Chỉ nhân bản giọng khi bạn được người đó cho phép.\n\n"
+    "Lần đầu sẽ tải thêm khoảng 185 MB. Giọng được lưu vào máy chạy ứng dụng này."
 )
 
 # Why anyone would turn live playback off. The honest reason is that the
@@ -253,11 +257,6 @@ footer { display: none !important; }
    bright white in the middle of the dark theme. */
 .zt-live audio { width: 100%; }
 .dark .zt-live audio { color-scheme: dark; }
-.zt-foot {
-  text-align: center; font-size: .84rem; line-height: 1.5;
-  color: var(--body-text-color-subdued);
-  margin: .9rem 0 0 !important;
-}
 """
 
 
@@ -308,6 +307,16 @@ def load_user_voices(path, current):
     chosen = names[0] if names[0] in [v for _, v in choices] else current
     preview, meta = on_voice_change(chosen)
     return gr.update(choices=choices, value=chosen), preview, meta, message, None
+
+
+def clone_user_voice(ref_audio, name):
+    """The cloning tab: clone the clip, then move the picker onto the new voice."""
+    voice, message = engine.clone_voice(ref_audio, name)
+    if voice is None:
+        return gr.update(), gr.update(), gr.update(), message
+    preview, meta = on_voice_change(voice)
+    return (gr.update(choices=engine.voice_choices(None), value=voice),
+            preview, meta, message)
 
 
 def on_voice_change(name):
@@ -527,22 +536,13 @@ with gr.Blocks(title="ZeroTTS", **_STYLE_ON_BLOCKS) as demo:
                     label="Bản hoàn chỉnh — tua và tải về được",
                     interactive=False, autoplay=False, elem_classes="zt-player",
                 )
-                gr.Markdown(
-                    "**Nhân bản giọng nói (voice cloning)** không có trong bản mã "
-                    "nguồn mở — bộ mã hoá giọng chưa được phát hành. Nhân bản "
-                    "giọng ở [zeroweight.ai](https://zeroweight.ai), tải file "
-                    "`.zip` về, rồi kéo thả vào tab **Nhập giọng của bạn** "
-                    "bên phải.",
-                    elem_classes="zt-foot",
-                )
 
         # ── voice picker, then the takes it produced ─────────────────────────
         with gr.Column(scale=2):
             with gr.Column(elem_classes="zt-card"):
                 gr.Markdown("Giọng đọc", elem_classes="zt-card-title")
-                # Two tabs rather than two cards: choosing a voice and importing
-                # one are the same job at different moments, and an imported
-                # voice lands in the picker on the tab beside it.
+                # Tabs rather than cards: a cloned or imported voice lands in
+                # the picker on the first tab.
                 with gr.Tabs():
                     with gr.Tab("Chọn giọng"):
                         with gr.Row():
@@ -555,7 +555,19 @@ with gr.Blocks(title="ZeroTTS", **_STYLE_ON_BLOCKS) as demo:
                                                  interactive=False,
                                                  elem_classes="zt-player")
 
-                    with gr.Tab("Nhập giọng của bạn"):
+                    with gr.Tab("Nhân bản giọng"):
+                        gr.Markdown(CLONE_HELP, elem_classes="zt-hint")
+                        clone_audio = gr.Audio(
+                            label="Đoạn giọng mẫu", type="filepath",
+                            sources=["upload", "microphone"],
+                            elem_classes="zt-player")
+                        clone_name = gr.Textbox(
+                            value="Giọng của tôi", max_length=60,
+                            label="Tên giọng (trùng tên sẽ ghi đè)")
+                        clone_btn = gr.Button("Nhân bản giọng", variant="primary")
+                        clone_status = gr.Markdown("", elem_classes="zt-hint")
+
+                    with gr.Tab("Nhập file .zip"):
                         gr.Markdown(USER_VOICE_HELP, elem_classes="zt-hint")
                         # A file drop, not a path box: the user has the zip in a
                         # downloads folder and a browser in front of them, and
@@ -663,6 +675,11 @@ with gr.Blocks(title="ZeroTTS", **_STYLE_ON_BLOCKS) as demo:
     speak_live_checkbox.change(
         fn=lambda on: gr.update(visible=bool(on)),
         inputs=[speak_live_checkbox], outputs=[live_box],
+    )
+
+    clone_btn.click(
+        fn=clone_user_voice, inputs=[clone_audio, clone_name],
+        outputs=[voice_dropdown, voice_preview, voice_meta, clone_status],
     )
 
     user_voice_zip.upload(
