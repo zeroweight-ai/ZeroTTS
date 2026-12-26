@@ -1,4 +1,4 @@
-"""ZeroTTS — Vietnamese zero-shot text-to-speech, ONNX runtime, no PyTorch.
+"""ZeroTTS — Vietnamese zero-shot text-to-speech, ONNX runtime on the CPU, PyTorch on a GPU.
 
     from zerotts import ZeroTTS
 
