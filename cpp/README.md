@@ -218,6 +218,9 @@ source ~/emsdk/emsdk_env.sh
 ./build-wasm.sh          # writes ../js/public/ggml/
 ```
 
+The two files in `js/public/ggml/` are committed so that the web demo runs without
+the Emscripten SDK. Rebuild and commit them after changing `src/` or `vendor-ggml`.
+
 Weights:
 
 ```bash

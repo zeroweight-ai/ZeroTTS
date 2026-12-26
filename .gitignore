@@ -14,14 +14,13 @@ models/
 js/node_modules/
 js/dist/
 
-# cpp/: cmake output, converted weights, and the WASM artifacts staged for Vite.
+# cpp/: cmake output and converted weights. The WASM build in js/public/ggml is
+# committed, so that the web demo runs without the Emscripten SDK.
 # cpp/vendor-ggml is a submodule, not ignored. `models/` and `build/` above
 # already cover cpp/models and cpp/build.
 cpp/build-wasm/
 # emcmake's compiler probe
 cpp/a.out.*
-js/public/ggml/*.js
-js/public/ggml/*.wasm
 js/public/ggml/models
 .DS_Store
 
