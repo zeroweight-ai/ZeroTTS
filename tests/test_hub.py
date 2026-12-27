@@ -90,3 +90,19 @@ def test_codec_loads_when_its_files_link_to_different_directories(model_path, tm
     codec = MossCodecDecoder(snapshot)
     assert codec.decode(np.zeros((1, codec.num_codebooks, 2), np.int64)).shape == (
         1, 2 * codec.frame_size)
+
+
+def test_each_runtime_downloads_only_its_own_weights(calls):
+    from huggingface_hub.utils import filter_repo_objects
+
+    files = ["config.json", "onnx/prefix_step.onnx", hub.TORCH_WEIGHTS_FILE,
+             "onnx/codec/moss_audio_tokenizer_decode_step.onnx", hub.VOICE_ENCODER_FILE]
+    kept = {}
+    for weights in ("onnx", "torch"):
+        hub.resolve_model_dir(weights=weights)
+        kw = calls[-1][1]
+        kept[weights] = set(filter_repo_objects(
+            files, allow_patterns=kw["allow_patterns"], ignore_patterns=kw["ignore_patterns"]))
+    common = {"config.json", "onnx/codec/moss_audio_tokenizer_decode_step.onnx"}
+    assert kept["onnx"] == common | {"onnx/prefix_step.onnx"}
+    assert kept["torch"] == common | {hub.TORCH_WEIGHTS_FILE}

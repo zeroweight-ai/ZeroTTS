@@ -4,6 +4,7 @@ Published layout (hf.co/zeroweight-ai/ZeroTTS):
 
     config.json
     tokenizer.json
+    model.safetensors         # PyTorch weights; fetched only for a torch device
     null_voice_emb.npy
     onnx/{text_encoder,prefix_step,local_frame_decode}.onnx
     onnx/voice_encoder.onnx   # voice cloning only; fetched on first clone
@@ -39,8 +40,12 @@ DEFAULT_REPO_ID = "zeroweight-ai/ZeroTTS"
 # on the CLI) with a commit SHA.
 DEFAULT_REVISION = "main"
 
+# The whole model for PyTorch (zerotts.torch_backend): the same weights as the
+# three TTS graphs, plus the voice encoder's.
+TORCH_WEIGHTS_FILE = "model.safetensors"
+
 # voice.bin is browser-only and duplicates voice.npz; never worth the bytes here.
-_ALLOW_PATTERNS = [
+_COMMON_PATTERNS = [
     "config.json",
     "tokenizer.json",
     "null_voice_emb.npy",
@@ -48,7 +53,6 @@ _ALLOW_PATTERNS = [
     # long-form streaming. Small, and there is no way to derive it without the
     # codec encoder, which is not shipped.
     "silence_frame.npy",
-    "onnx/*",
     "onnx/codec/*",
     "voices/index.json",
     "voices/*/voice.npz",
@@ -56,19 +60,29 @@ _ALLOW_PATTERNS = [
     "voices/*/preview.wav",
 ]
 
+# By runtime. Each set of TTS weights is ~900 MB, so only the one in use is
+# downloaded; the codec is ONNX for both.
+_ALLOW_PATTERNS = {
+    "onnx": [*_COMMON_PATTERNS, "onnx/*"],
+    "torch": [*_COMMON_PATTERNS, TORCH_WEIGHTS_FILE],
+}
+
 # Voice cloning's encoder (zerotts.cloning). ~140 MB that synthesis never
 # touches, so `onnx/*` above must not pull it in for every install — it is
 # fetched on its own, the first time something is cloned.
 VOICE_ENCODER_FILE = "onnx/voice_encoder.onnx"
 _IGNORE_PATTERNS = [VOICE_ENCODER_FILE]
 
-REQUIRED_FILES = (
-    "config.json",
-    "null_voice_emb.npy",
-    "onnx/text_encoder.onnx",
-    "onnx/prefix_step.onnx",
-    "onnx/local_frame_decode.onnx",
-)
+REQUIRED_FILES = {
+    "onnx": (
+        "config.json",
+        "null_voice_emb.npy",
+        "onnx/text_encoder.onnx",
+        "onnx/prefix_step.onnx",
+        "onnx/local_frame_decode.onnx",
+    ),
+    "torch": ("config.json", "null_voice_emb.npy", TORCH_WEIGHTS_FILE),
+}
 
 
 def resolve_model_dir(
@@ -76,6 +90,7 @@ def resolve_model_dir(
     revision: str | None = None,
     cache_dir: str | None = None,
     local_files_only: bool = False,
+    weights: str = "onnx",
 ) -> Path:
     """A local directory containing the model, downloading it if needed.
 
@@ -84,6 +99,9 @@ def resolve_model_dir(
 
     ``revision`` defaults to DEFAULT_REVISION ("main"), i.e. the latest
     published model; pass a commit SHA to pin.
+
+    ``weights`` is which copy of the TTS weights to download: ``"onnx"`` or
+    ``"torch"``.
     """
     path = Path(model_id).expanduser()
     if path.is_dir():
@@ -104,7 +122,7 @@ def resolve_model_dir(
         cache_dir=cache_dir,
         local_files_only=local_files_only,
         **_client_info(),
-        allow_patterns=_ALLOW_PATTERNS,
+        allow_patterns=_ALLOW_PATTERNS[weights],
         ignore_patterns=_IGNORE_PATTERNS,
     ))
 
@@ -166,15 +184,19 @@ def download_voice_encoder(
     ))
 
 
-def load_config(model_dir: str | Path) -> dict:
-    """Read and validate ``config.json``, checking the graphs are actually there."""
+def load_config(model_dir: str | Path, weights: str = "onnx") -> dict:
+    """Read and validate ``config.json``, checking the weights are actually there."""
     model_dir = Path(model_dir)
     config_path = model_dir / "config.json"
     if not config_path.exists():
         raise FileNotFoundError(
             f"{model_dir} has no config.json — it is not a ZeroTTS model directory.")
 
-    missing = [f for f in REQUIRED_FILES if not (model_dir / f).exists()]
+    missing = [f for f in REQUIRED_FILES[weights] if not (model_dir / f).exists()]
+    if TORCH_WEIGHTS_FILE in missing:
+        raise FileNotFoundError(
+            f"{model_dir} has no {TORCH_WEIGHTS_FILE}, the PyTorch weights a GPU needs. "
+            f"This model, or this revision of it, is ONNX only — use device=\"cpu\".")
     if missing:
         raise FileNotFoundError(
             f"{model_dir} is missing {missing}. If this is a local export, it may "

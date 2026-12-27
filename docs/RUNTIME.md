@@ -3,8 +3,10 @@
 What the three ONNX graphs expect and return, so the pipeline can be
 reimplemented in another language (this is exactly what [`js/`](../js/) does).
 
-This describes the **runtime**, not the model. Layer internals, training, and the
-export script are not part of this release.
+This describes the **runtime**, not the model. For the layers themselves, read
+[`torch_backend.py`](../src/zerotts/torch_backend.py): the same network in PyTorch,
+which is what `device="cuda"` runs. Training and the export script are not part of
+this release.
 
 ## Shapes at a glance
 
@@ -93,6 +95,20 @@ after every sampled frame, and reset it to all-false per utterance.
 `ctrl_random_u` / `audio_random_u` are the sampler's random draws, supplied from
 outside. That is what makes generation reproducible from a seed, and it lets a
 port be tested for bit-exact agreement against the Python runtime.
+
+## PyTorch weights
+
+`model.safetensors` holds the same float32 weights as the graphs, 421 tensors in
+two groups:
+
+| prefix | what it is |
+|---|---|
+| `backbone.` | text encoder, global transformer, local transformer, embeddings and heads |
+| `voice_encoder.` | the network in `onnx/voice_encoder.onnx`; it also uses `backbone.audio_embeddings` |
+
+The control head has no tensor of its own: it is tied to
+`backbone.text_embed.weight`. All dimensions are in `config.json` or in the tensor
+shapes, except the head count of the local transformer, which is 8.
 
 ## The loop
 

@@ -70,12 +70,36 @@ zerotts 0.1.5 or older with `tokenizers` 1.x: run `pip install -U zerotts`.
 Optional extras:
 
 ```bash
+pip install "zerotts[torch]"   # run on an NVIDIA GPU
 pip install "zerotts[webui]"   # Gradio demo
-pip install "zerotts[eval]"    # benchmark scorers — these DO need torch
+pip install "zerotts[eval]"    # benchmark scorers — these need torch too
 ```
 
-The `eval` extra is the only thing in this repo that installs PyTorch, and it is
-for *measuring* quality, not for generating audio.
+Running on the CPU never needs PyTorch.
+
+### GPU (CUDA)
+
+```bash
+pip install "zerotts[torch]"
+```
+
+```python
+tts = ZeroTTS.from_pretrained("zeroweight-ai/ZeroTTS", device="cuda")
+```
+
+```bash
+zerotts say "Xin chào các bạn." --voice maichi --device cuda -o out.wav
+python webui/app.py --device cuda
+```
+
+On a GPU the model runs in PyTorch from `model.safetensors` (~900 MB, downloaded
+instead of the ONNX graphs). Voices, sampling options and streaming are the same,
+and the output matches the CPU's for the same seed, up to rounding. The speech
+codec and voice cloning stay on the CPU. `device` also takes `"cuda:1"`, or
+`"auto"` to use a GPU when there is one; the default is `"cpu"`.
+
+If you get `finds no CUDA GPU`, pip probably installed a CPU build of PyTorch: pick
+the CUDA one at [pytorch.org](https://pytorch.org/get-started/locally/).
 
 ## Usage
 

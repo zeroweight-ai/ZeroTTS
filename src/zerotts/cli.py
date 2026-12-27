@@ -22,6 +22,9 @@ def _add_model_args(p: argparse.ArgumentParser) -> None:
                    help="HF repo id or local model directory.")
     p.add_argument("--revision", default=None, help="HF revision to pin.")
     p.add_argument("--threads", type=int, default=4, help="onnxruntime intra-op threads.")
+    p.add_argument("--device", default="cpu",
+                   help='"cpu" (default), "cuda", "cuda:N", or "auto". A GPU needs '
+                        'pip install "zerotts[torch]".')
 
 
 def _add_sampling_args(p: argparse.ArgumentParser) -> None:
@@ -49,7 +52,7 @@ def cmd_say(a: argparse.Namespace) -> int:
     if a.seed is not None:
         np.random.seed(a.seed)
     tts = ZeroTTS.from_pretrained(a.model, revision=a.revision,
-                                  intra_op_num_threads=a.threads)
+                                  intra_op_num_threads=a.threads, device=a.device)
 
     text = a.text if a.text != "-" else sys.stdin.read()
     # Before chunking: an expansion is several times longer than what it
@@ -81,7 +84,8 @@ def cmd_say(a: argparse.Namespace) -> int:
 
 
 def cmd_voices(a: argparse.Namespace) -> int:
-    tts = ZeroTTS.from_pretrained(a.model, revision=a.revision, warmup=False)
+    tts = ZeroTTS.from_pretrained(a.model, revision=a.revision, warmup=False,
+                                  device=a.device)
     names = tts.list_voices()
     if not names:
         print("No voice packs found. Clone one with `zerotts clone <audio.wav>`.")
@@ -102,6 +106,7 @@ def cmd_clone(a: argparse.Namespace) -> int:
     """
     tts = ZeroTTS.from_pretrained(a.model, revision=a.revision,
                                   intra_op_num_threads=a.threads, warmup=False,
+                                  device=a.device,
                                   voice_encoder=a.voice_encoder)
     t0 = time.perf_counter()
     voice = tts.clone_voice(a.ref_audio, name=a.name, language=a.language,
@@ -123,7 +128,7 @@ def cmd_bench(a: argparse.Namespace) -> int:
     if a.seed is not None:
         np.random.seed(a.seed)
     tts = ZeroTTS.from_pretrained(a.model, revision=a.revision,
-                                  intra_op_num_threads=a.threads)
+                                  intra_op_num_threads=a.threads, device=a.device)
     text = a.text
     timings = []
     for i in range(a.runs):
@@ -140,7 +145,7 @@ def cmd_bench(a: argparse.Namespace) -> int:
     dur = float(np.median([d for _, d in timings]))
     ttff = float(np.median([t["time_to_first_frame"] for t, _ in timings]))
     print(f"\nmedian over {a.runs}: {dur / wall:.1f}x realtime, TTFF {ttff * 1000:.0f}ms, "
-          f"{a.threads} threads")
+          f"{tts.device}, {a.threads} threads")
     return 0
 
 

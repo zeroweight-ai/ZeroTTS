@@ -42,18 +42,20 @@ os.makedirs(GENERATED_DIR, exist_ok=True)
 _tts: ZeroTTS | None = None
 _silence_frame: np.ndarray | None = None
 _model_id = DEFAULT_MODEL
+_device = "cpu"
 
 
-def set_model(model_id: str) -> None:
-    global _model_id
+def set_model(model_id: str, device: str = "cpu") -> None:
+    global _model_id, _device
     _model_id = model_id
+    _device = device
 
 
 def get_tts() -> ZeroTTS:
     global _tts
     if _tts is None:
         print(f"Loading ZeroTTS from {_model_id} ...")
-        _tts = ZeroTTS.from_pretrained(_model_id)
+        _tts = ZeroTTS.from_pretrained(_model_id, device=_device)
     return _tts
 
 

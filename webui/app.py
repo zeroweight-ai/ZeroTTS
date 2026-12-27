@@ -724,6 +724,9 @@ with gr.Blocks(title="ZeroTTS", **_STYLE_ON_BLOCKS) as demo:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default=engine.DEFAULT_MODEL)
+    ap.add_argument("--device", default="cpu",
+                    help='"cpu", "cuda", "cuda:N" or "auto". A GPU needs '
+                         'pip install "zerotts[torch]".')
     ap.add_argument(
         "--voice", action="append", default=[], metavar="PATH",
         dest="voices", help="A downloaded voice .zip, or a voice pack directory. "
@@ -734,7 +737,7 @@ def main() -> None:
     ap.add_argument("--share", action="store_true")
     args = ap.parse_args()
 
-    engine.set_model(args.model)
+    engine.set_model(args.model, device=args.device)
 
     # Loading the packs also loads the model, which the first request would do
     # anyway — and doing it here means a bad --voice is reported at startup
