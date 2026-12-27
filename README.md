@@ -93,9 +93,11 @@ python webui/app.py --device cuda
 ```
 
 On a GPU the model runs in PyTorch from `model.safetensors` (~900 MB, downloaded
-instead of the ONNX graphs), and so does the speech codec; only voice cloning
-stays on the CPU. Voices, sampling options and streaming are the same, and the
-output matches the CPU's for the same seed, up to rounding. `device` also takes
+instead of the ONNX graphs), and so do the speech codec and voice cloning (the
+PyTorch MOSS tokenizer encoder, ~90 MB from `OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano`
+on first clone, plus the voice encoder from `model.safetensors`). Voices, sampling
+options and streaming are the same, and the output matches the CPU's for the same
+seed, up to rounding. `device` also takes
 `"cuda:1"`, or `"auto"` to use a GPU when there is one; the default is `"cpu"`.
 
 Each frame runs as two CUDA graphs over fused [Triton](https://triton-lang.org)
@@ -111,6 +113,33 @@ graphs run on plain PyTorch ops, at about a third of the speed.
 | CPU, 4 threads (ONNX Runtime) | 1.8x | 71 ms |
 | GPU, without Triton | 9x | 17 ms |
 | GPU | 22–29x | 12–30 ms |
+
+#### Many texts at once
+
+For throughput — a batch job, an eval, a server under load — `synthesize_batch`
+generates many utterances side by side, every frame of all of them in one CUDA
+graph replay. A finished utterance's place goes to the next text straight away,
+so the list can be longer than the batch:
+
+```python
+audios = tts.synthesize_batch(texts, voice="maichi", batch_size=64, seed=0)
+# or one voice per text: voice=[...]
+```
+
+Each utterance takes as long as it would alone, or a little longer; what grows
+is how many are done per second. 402 Vietnamese and English sentences on an
+H100, codec decoding included:
+
+| batch | realtime factor | GPU memory |
+|---|---|---|
+| 1 (`synthesize`) | 23x | – |
+| 16 | 110x | 2.8 GB |
+| 32 | 178x | 3.8 GB |
+| 64 | 252x | 6.8 GB |
+| 128 | 318x | 14.9 GB |
+
+Word error rate, speaker similarity and UTMOS are the same at every batch size.
+Classifier-free guidance (`cfg_scale > 1`) is not batched.
 
 If you get `finds no CUDA GPU`, pip probably installed a CPU build of PyTorch: pick
 the CUDA one at [pytorch.org](https://pytorch.org/get-started/locally/).

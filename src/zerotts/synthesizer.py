@@ -636,6 +636,91 @@ class ZeroTTS:
         codes_out = np.stack(frames, axis=1)[0].transpose(1, 0)  # (K, T_gen)
         return self.codec.decode(codes_out[None, :, :])
 
+    def synthesize_batch(self, texts: list, voice=None, batch_size: int = 32,
+                         text_temperature: float = 1.0, text_topk: int = 50,
+                         audio_temperature: float = 0.8, audio_topk: int = 25,
+                         audio_topp: float = 0.95, audio_repetition_penalty: float = 1.2,
+                         min_frames: int = 4, max_frames: int = DEFAULT_MAX_FRAMES,
+                         eoa_extra_frames: int = 1, seed: int | None = None) -> list:
+        """Synthesize many texts at once on a GPU. Returns a list of (1, T_i) float32.
+
+        ``batch_size`` utterances are generated side by side, each frame of all
+        of them in one CUDA graph replay; a finished utterance's place is taken
+        by the next text at once, so ``texts`` can be longer than
+        ``batch_size``. Throughput grows with the batch, the time to any one
+        utterance does not shrink: for interactive use, :meth:`synthesize_stream`.
+
+        voice: one voice for every text, or a list with one per text (names,
+            :class:`~zerotts.voices.Voice` objects, latent arrays or None).
+        seed: seeds the GPU sampler; the samples differ from :meth:`synthesize`
+            with the same numpy seed, the model and sampling do not.
+        """
+        if self._torch is None:
+            raise RuntimeError('synthesize_batch needs a torch device, e.g. device="cuda"')
+        texts = list(texts)
+        voices = list(voice) if isinstance(voice, (list, tuple)) else [voice] * len(texts)
+        if len(voices) != len(texts):
+            raise ValueError(f"{len(voices)} voices for {len(texts)} texts")
+        if not texts:
+            return []
+        import torch
+
+        from .torch_batch import BatchEngine, _Request
+
+        resolved: dict = {}
+
+        def emb(v):
+            # Names and None by value; arrays and Voice objects by identity.
+            key = v if v is None or isinstance(v, str) else id(v)
+            if key not in resolved:
+                resolved[key] = self.resolve_voice(v)
+            return resolved[key]
+
+        requests = [_Request(i, self.tokenizer(t).astype(np.int64), emb(v))
+                    for i, (t, v) in enumerate(zip(texts, voices))]
+        engines = self.__dict__.setdefault("_batch_engines", {})
+        batch = max(1, min(int(batch_size), len(texts)))
+        engine = engines.get(batch)
+        if engine is None:
+            engine = engines[batch] = BatchEngine(self._torch, batch)
+        generator = None
+        if seed is not None:
+            generator = torch.Generator(device=self._torch.device)
+            generator.manual_seed(int(seed))
+        frames = engine.generate(
+            requests, min_frames=min_frames, max_frames=max_frames,
+            eoa_extra_frames=eoa_extra_frames, text_temperature=text_temperature,
+            text_topk=text_topk, audio_temperature=audio_temperature, audio_topk=audio_topk,
+            audio_topp=audio_topp, audio_repetition_penalty=audio_repetition_penalty,
+            generator=generator)
+        return self._decode_many(frames, batch)
+
+    def _decode_many(self, frames: list, batch: int) -> list:
+        """Codec-decode (T_i, K) code arrays, ``batch`` at a time, grouped by
+        length so little is padded. The codec is causal, so frames padded on
+        after an utterance's end cannot change its audio; they are cut off."""
+        from .torch_codec import TorchCodecDecoder
+
+        if not isinstance(self.codec, TorchCodecDecoder):
+            batch = 1  # the ONNX decoder graph takes one utterance at a time
+        out: list = [None] * len(frames)
+        order = sorted(range(len(frames)), key=lambda i: len(frames[i]))
+        hop = int(self.codec.frame_size)
+        for start in range(0, len(order), batch):
+            group = order[start:start + batch]
+            longest = max(len(frames[i]) for i in group)
+            if longest == 0:
+                for i in group:
+                    out[i] = np.zeros((1, 0), dtype=np.float32)
+                continue
+            codes = np.zeros((len(group), self.num_codebooks, longest), dtype=np.int64)
+            for row, i in enumerate(group):
+                codes[row, :, :len(frames[i])] = frames[i].T
+            audio = self.codec.decode(codes)
+            for row, i in enumerate(group):
+                out[i] = audio[row:row + 1, :len(frames[i]) * hop]
+        return out
+
     def synthesize_stream(self, text: str, voice=None, cfg_scale: float = 1.0,
                           text_temperature: float = 1.0, text_topk: int = 50,
                           audio_temperature: float = 0.8, audio_topk: int = 25,

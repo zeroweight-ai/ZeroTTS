@@ -189,6 +189,92 @@ def test_torch_codec_matches_onnx(tts):
 
 
 @pytest.mark.model
+def test_torch_cloning_matches_onnx(tts, torch_tts):
+    """Cloning in PyTorch (MOSS encoder + voice encoder) against the ONNX graphs."""
+    pytest.importorskip("transformers")
+    from zerotts.cloning import VoiceCloner, prepare_reference
+
+    if torch_tts.device == "cpu" and torch_tts._torch is None:
+        pytest.skip("no torch engine")
+    torch_cloner = VoiceCloner(torch_tts)
+    assert torch_cloner._torch_voice is not None
+    onnx_cloner = tts.cloner()
+
+    t = np.arange(48_000 * 4) / 48_000
+    rng = np.random.default_rng(0)
+    wav = (0.3 * np.sin(2 * np.pi * 180 * t) * (1 + 0.5 * np.sin(2 * np.pi * 3 * t))
+           + 0.02 * rng.standard_normal(t.size)).astype(np.float32)
+    wav, _ = prepare_reference(wav, 48_000, sample_rate=48_000)
+
+    emb_t, codes_t = torch_cloner.encode_wav(wav)
+    emb_o, codes_o = onnx_cloner.encode_wav(wav)
+    # The PyTorch MOSS encoder gives one frame per 3840 samples, as the codes the
+    # model trained on were extracted; the ONNX export adds one trailing frame.
+    n = codes_t.shape[1]
+    assert codes_o.shape[1] in (n, n + 1)
+    assert (codes_t == codes_o[:, :n]).mean() > 0.99
+    # The voice encoder on identical codes.
+    np.testing.assert_allclose(torch_cloner.encode_codes(codes_o), emb_o, atol=2e-3)
+    cos = float(emb_t.ravel() @ emb_o.ravel() / np.linalg.norm(emb_t) / np.linalg.norm(emb_o))
+    assert cos > 0.999
+
+
+@pytest.mark.model
+def test_batched_frames_match_one_at_a_time(torch_tts):
+    """BatchEngine rows, given the same draws, sample the same codes as the
+    single-utterance engine — with rows of different text lengths and an idle row."""
+    torch = pytest.importorskip("torch")
+    from zerotts.torch_batch import BatchEngine, _Request
+
+    e = torch_tts._torch
+    texts = ["Xin chào các bạn.", "Hôm nay trời đẹp quá, chúng ta đi dạo nhé.",
+             "Một hai ba bốn năm sáu bảy tám chín mười."]
+    voice = torch_tts.resolve_voice("maichi")
+    reqs = [_Request(i, torch_tts.tokenizer(t).astype(np.int64), voice)
+            for i, t in enumerate(texts)]
+    be = BatchEngine(e, 4)
+    with torch.inference_mode(), e._on_device():
+        be._prefill([0, 1, 2], reqs)
+        be.active[:3] = True
+        be.params.copy_(torch.tensor([1.0, 0.8, 0.95, 1.2]))
+    singles = [e.start(r.text_ids[None], voice) for r in reqs]
+    hidden = [h.clone() for h, _ in singles]
+    for i in range(3):
+        np.testing.assert_allclose(be.hidden[i].cpu(), hidden[i][0].cpu(), atol=1e-4)
+    rng = np.random.default_rng(0)
+    for t in range(12):
+        u = rng.random((4, e.num_codebooks + 1)).astype(np.float32)
+        with torch.inference_mode(), e._on_device():
+            be.u.copy_(torch.from_numpy(u))
+            be._ensure(be.n_prefix + t + 3, 0)
+            be._step(50, 25)
+        batched = be.codes.cpu().numpy()
+        for i, (_, utt) in enumerate(singles):
+            _, codes = e.decode_frame(hidden[i], utt, False, 1.0, 50, 0.8, 25, 0.95, 1.2, 1.0,
+                                      u[i, :1], u[i, 1:])
+            np.testing.assert_array_equal(codes[0], batched[i, 1:])
+            hidden[i] = e.advance(codes, utt).clone()
+            np.testing.assert_allclose(be.hidden[i].cpu(), hidden[i][0].cpu(), atol=1e-3)
+
+
+@pytest.mark.model
+def test_synthesize_batch(torch_tts, monkeypatch):
+    """More texts than slots, order kept, a seed reproduces the batch, and the
+    cache grows (graphs re-captured) mid-generation."""
+    from zerotts import torch_batch
+
+    monkeypatch.setattr(torch_batch, "_MIN_CACHE", 16)
+    torch_tts.__dict__.pop("_batch_engines", None)
+    texts = ["Xin chào.", "Hôm nay trời đẹp quá.", "Một hai ba.", "Chúc mừng năm mới!", "Cảm ơn."]
+    a = torch_tts.synthesize_batch(texts, voice="maichi", batch_size=2, seed=3, max_frames=200)
+    b = torch_tts.synthesize_batch(texts, voice="maichi", batch_size=2, seed=3, max_frames=200)
+    assert len(a) == len(texts)
+    for x, y in zip(a, b):
+        assert x.shape[0] == 1 and x.shape[1] > 0
+        np.testing.assert_array_equal(x, y)
+
+
+@pytest.mark.model
 def test_interleaved_utterances_do_not_share_state(torch_tts):
     """Two requests on one loaded model, as a server runs them."""
     expected = _frames(torch_tts, "Xin chào các bạn.", "maichi", 5)
