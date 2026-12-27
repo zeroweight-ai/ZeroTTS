@@ -16,7 +16,8 @@ So two onnxruntime calls per audio frame. Frames come out at 12.5 Hz and are
 decoded to a waveform by the vendored MOSS codec decoder (see zerotts.codec).
 
 ``device="cuda"`` swaps the three graphs for the same network in PyTorch
-(zerotts.torch_backend). The loop, the sampling, the voices and the codec are
+(zerotts.torch_backend), and the codec for its PyTorch port
+(zerotts.torch_codec). The loop, the sampling arithmetic and the voices are
 shared, so everything below reads the same for both.
 
 Speaker conditioning
@@ -80,11 +81,19 @@ def resolve_device(device: str) -> str:
 
     if device == "auto":
         return "cuda" if torch.cuda.is_available() else "cpu"
-    if torch.device(device).type == "cuda" and not torch.cuda.is_available():
+    parsed = torch.device(device)
+    if parsed.type == "cuda" and not torch.cuda.is_available():
         raise RuntimeError(
             f"device={device!r}, but this PyTorch ({torch.__version__}) finds no CUDA GPU. "
             "Check `nvidia-smi`, and that torch is a CUDA build "
             "(https://pytorch.org/get-started/locally/) — or use device=\"cpu\".")
+    if parsed.type == "cuda" and parsed.index is not None:
+        count = torch.cuda.device_count()
+        if parsed.index >= count:
+            raise RuntimeError(
+                f"device={device!r}, but there {'is' if count == 1 else 'are'} only "
+                f"{count} CUDA GPU{'' if count == 1 else 's'} (cuda:0"
+                f"{f' to cuda:{count - 1}' if count > 1 else ''}).")
     return device
 
 
@@ -113,7 +122,7 @@ class ZeroTTS:
         self.model_dir = model_dir
         self.device = resolve_device(device)
         # `providers` is for the ONNX graphs: all of them on the CPU, and with a
-        # torch device only the codec and the cloning encoders.
+        # torch device only the cloning encoders.
         self.providers = providers or ["CPUExecutionProvider"]
         config = hub.load_config(model_dir, weights=_weights_for(self.device))
         self.config = config
@@ -145,11 +154,18 @@ class ZeroTTS:
 
         n_codec_threads = (codec_intra_op_num_threads
                            if codec_intra_op_num_threads is not None else intra_op_num_threads)
-        self.codec = MossCodecDecoder(
-            model_dir / "onnx" / "codec",
-            providers=self.providers,
-            intra_op_num_threads=n_codec_threads,
-        )
+        if self._torch is not None:
+            # On a GPU the ONNX codec on the CPU would be the slowest stage by
+            # far; the same decoder in PyTorch runs next to the model.
+            from .torch_codec import TorchCodecDecoder
+
+            self.codec = TorchCodecDecoder(model_dir / "onnx" / "codec", self._torch.device)
+        else:
+            self.codec = MossCodecDecoder(
+                model_dir / "onnx" / "codec",
+                providers=self.providers,
+                intra_op_num_threads=n_codec_threads,
+            )
 
         self.voices_root = model_dir / "voices"
         # Voice packs from outside the model directory, name -> directory. Kept

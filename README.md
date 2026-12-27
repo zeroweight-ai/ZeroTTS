@@ -93,10 +93,24 @@ python webui/app.py --device cuda
 ```
 
 On a GPU the model runs in PyTorch from `model.safetensors` (~900 MB, downloaded
-instead of the ONNX graphs). Voices, sampling options and streaming are the same,
-and the output matches the CPU's for the same seed, up to rounding. The speech
-codec and voice cloning stay on the CPU. `device` also takes `"cuda:1"`, or
-`"auto"` to use a GPU when there is one; the default is `"cpu"`.
+instead of the ONNX graphs), and so does the speech codec; only voice cloning
+stays on the CPU. Voices, sampling options and streaming are the same, and the
+output matches the CPU's for the same seed, up to rounding. `device` also takes
+`"cuda:1"`, or `"auto"` to use a GPU when there is one; the default is `"cpu"`.
+
+Each frame runs as two CUDA graphs over fused [Triton](https://triton-lang.org)
+kernels (`zerotts/torch_kernels.py`). Triton comes with PyTorch on Linux. The
+first run on a machine compiles the kernels, which takes 15–30 s once; they are
+cached after that. Without Triton (Windows, or `ZEROTTS_TRITON=0`) the same
+graphs run on plain PyTorch ops, at about a third of the speed.
+
+`zerotts bench` on an H100, with the GPU shared with another job:
+
+| | realtime factor | first frame |
+|---|---|---|
+| CPU, 4 threads (ONNX Runtime) | 1.8x | 71 ms |
+| GPU, without Triton | 9x | 17 ms |
+| GPU | 22–29x | 12–30 ms |
 
 If you get `finds no CUDA GPU`, pip probably installed a CPU build of PyTorch: pick
 the CUDA one at [pytorch.org](https://pytorch.org/get-started/locally/).
