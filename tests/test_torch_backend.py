@@ -36,8 +36,18 @@ def test_auto_takes_the_gpu(monkeypatch):
     torch = pytest.importorskip("torch")
     pytest.importorskip("safetensors")
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
     assert resolve_device("auto") == "cuda"
     assert resolve_device("cuda:1") == "cuda:1"
+
+
+def test_a_gpu_index_past_the_last_is_an_error(monkeypatch):
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("safetensors")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    with pytest.raises(RuntimeError, match=r"only 1 CUDA GPU \(cuda:0\)"):
+        resolve_device("cuda:1")
 
 
 def test_model_without_torch_weights_says_so(tmp_path):
@@ -106,8 +116,76 @@ def test_cache_growth_does_not_change_the_output(torch_tts, monkeypatch):
 
     text = "Hôm nay trời đẹp quá, mình đi dạo một vòng quanh hồ nhé."
     expected = _frames(torch_tts, text, "maichi", 5)
+    # A fresh slot with room for the prefix only, so the cache (and on a GPU
+    # the graphs bound to it) is reallocated several times mid-utterance.
     monkeypatch.setattr(torch_backend, "_INITIAL_CACHE_FRAMES", 1)
+    monkeypatch.setattr(torch_backend, "_MIN_CACHE_POSITIONS", 1)
+    monkeypatch.setattr(torch_tts._torch, "_free", {})
     np.testing.assert_array_equal(_frames(torch_tts, text, "maichi", 5), expected)
+    assert len(expected) > 32
+
+
+@pytest.mark.model
+def test_long_text_grows_the_text_capacity(torch_tts, monkeypatch):
+    from zerotts import torch_backend
+
+    text = "Hôm nay trời đẹp quá, mình đi dạo một vòng quanh hồ nhé."
+    expected = _frames(torch_tts, text, "maichi", 3)
+    monkeypatch.setattr(torch_backend, "_MIN_TEXT_CAPACITY", 1)
+    monkeypatch.setattr(torch_tts._torch, "_free", {})
+    _frames(torch_tts, "Xin chào.", "maichi", 3)  # a fresh slot, sized for a short text
+    np.testing.assert_array_equal(_frames(torch_tts, text, "maichi", 3), expected)
+
+
+@pytest.mark.model
+@pytest.mark.parametrize("cfg_scale", [1.0, 2.0])
+def test_triton_kernels_match_the_pytorch_path(model_path, cfg_scale):
+    """The fused kernels against the plain PyTorch ops they replace, on the GPU."""
+    torch = pytest.importorskip("torch")
+    if not torch.cuda.is_available():
+        pytest.skip("no CUDA GPU")
+    from zerotts import ZeroTTS
+    from zerotts.torch_backend import kernels_available
+
+    if not kernels_available("cuda"):
+        pytest.skip("no Triton")
+    model_dir = hub.resolve_model_dir(model_path, weights="torch")
+    fast = ZeroTTS(model_dir, device="cuda", warmup=False)
+    plain = ZeroTTS(model_dir, device="cuda", warmup=False)
+    plain._torch.kernels = None
+    text = "Hôm nay trời đẹp quá, mình đi dạo một vòng quanh hồ nhé."
+    expected = _frames(plain, text, "maichi", 11, cfg_scale=cfg_scale)
+    np.testing.assert_array_equal(
+        _frames(fast, text, "maichi", 11, cfg_scale=cfg_scale)[:12], expected[:12])
+
+    # And one step, compared as numbers rather than draws.
+    ids = fast.tokenizer(text)[None, :].astype(np.int64)
+    voice = fast.resolve_voice("maichi")
+    if cfg_scale > 1.0:
+        voice = np.concatenate([voice, fast.null_voice_emb])
+    hidden = {}
+    for name, tts in (("fast", fast), ("plain", plain)):
+        h, state = tts._torch.start(ids, voice)
+        tts._torch.advance(np.arange(16)[None] * 7, state)
+        hidden[name] = state.slot.hidden.cpu().numpy()
+    np.testing.assert_allclose(hidden["fast"], hidden["plain"], atol=1e-4)
+
+
+@pytest.mark.model
+def test_torch_codec_matches_onnx(tts):
+    """The codec in PyTorch against its ONNX graphs, whole and streamed."""
+    torch = pytest.importorskip("torch")
+    from zerotts.torch_codec import TorchCodecDecoder
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    codec = TorchCodecDecoder(tts.model_dir / "onnx" / "codec", device)
+    codes = np.random.default_rng(0).integers(0, 1024, (1, 16, 40))
+    expected = tts.codec.decode(codes)
+    np.testing.assert_allclose(codec.decode(codes), expected, atol=1e-4)
+    stream = codec.streaming_decoder()
+    chunks = [stream.decode_chunk(codes[:, :, a:b])
+              for a, b in [(0, 1), (1, 3), (3, 7), (7, 23), (23, 40)]]
+    np.testing.assert_allclose(np.concatenate(chunks, axis=1), expected, atol=1e-4)
 
 
 @pytest.mark.model
