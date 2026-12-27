@@ -78,8 +78,11 @@ def trim_silence(wav: np.ndarray, top_db: float = 30.0,
     n_frames = 1 + (len(wav) - frame_length) // hop_length
     if n_frames <= 0:
         return wav
-    idx = np.arange(frame_length)[None, :] + hop_length * np.arange(n_frames)[:, None]
-    rms = np.sqrt(np.mean(wav[idx].astype(np.float64) ** 2, axis=1))
+    # Each window's sum of squares from a running sum: one pass over the clip
+    # instead of gathering a (n_frames, frame_length) copy of it.
+    csum = np.concatenate([[0.0], np.cumsum(np.square(wav, dtype=np.float64))])
+    starts = hop_length * np.arange(n_frames)
+    rms = np.sqrt(np.maximum(csum[starts + frame_length] - csum[starts], 0.0) / frame_length)
     peak = rms.max()
     if peak <= 0:
         return wav

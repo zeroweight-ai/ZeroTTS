@@ -29,3 +29,5 @@ docs/PLAN.md
 checkpoints/
 
 rust/target/
+
+.env

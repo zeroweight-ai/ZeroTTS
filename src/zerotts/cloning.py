@@ -235,9 +235,18 @@ class VoiceCloner:
                  codec_encoder: str | Path = MOSS_TOKENIZER_ONNX_REPO_ID,
                  providers: list[str] | None = None,
                  intra_op_num_threads: int = 4):
+        self._tts = tts
+        self._torch_voice = None
+        # With a torch device both networks run in PyTorch on that device
+        # (zerotts.torch_cloning) — unless a specific ONNX voice encoder or
+        # codec export was asked for, which only the ONNX path can honour.
+        if (tts._torch is not None and voice_encoder is None
+                and str(codec_encoder) == MOSS_TOKENIZER_ONNX_REPO_ID):
+            self._init_torch()
+            return
+
         import onnxruntime as ort
 
-        self._tts = tts
         self.voice_encoder_path = resolve_voice_encoder(
             voice_encoder, tts.model_dir,
             repo_id=tts.hub_repo_id, revision=tts.hub_revision,
@@ -264,12 +273,36 @@ class VoiceCloner:
             intra_op_num_threads=intra_op_num_threads,
             local_files_only=tts.hub_local_files_only)
 
+    def _init_torch(self) -> None:
+        from .hub import TORCH_WEIGHTS_FILE
+        from .torch_cloning import TorchMossEncoder, load_voice_encoder
+
+        engine = self._tts._torch
+        with engine._on_device():
+            self.codec_encoder = TorchMossEncoder(
+                engine.device, local_files_only=self._tts.hub_local_files_only)
+            self._torch_voice = load_voice_encoder(
+                self._tts.model_dir, self._tts.config, engine.w.audio_embed,
+                engine.device, weights_file=TORCH_WEIGHTS_FILE)
+        self.voice_encoder_path = self._tts.model_dir / TORCH_WEIGHTS_FILE
+        self.voice_encoder_sess = None
+        self.voice_max_ref_frames = self._torch_voice.max_ref_frames
+
     # ── the two graphs ───────────────────────────────────────────────────────
 
     def encode_codes(self, ref_codes: np.ndarray) -> np.ndarray:
         """(1, T_ref, K) codec codes -> (1, n_voice_queries, d_model) latents."""
         width = self.voice_max_ref_frames
         n = min(int(ref_codes.shape[1]), width)
+        if self._torch_voice is not None:
+            if n == 0:
+                raise ValueError("Reference encoded to zero frames — the clip is too short.")
+            engine = self._tts._torch
+            with engine._on_device():
+                import torch
+
+                codes = torch.as_tensor(np.asarray(ref_codes)[:, :n], device=engine.device)
+                return self._torch_voice(codes).float().cpu().numpy()
         if n == 0:
             raise ValueError("Reference encoded to zero frames — the clip is too short.")
         padded = np.zeros((1, width, self._tts.num_codebooks), dtype=np.int64)
@@ -299,6 +332,42 @@ class VoiceCloner:
         n_used = min(int(codes.shape[1]), self.voice_max_ref_frames)
         used_codes = codes[:, :n_used, :]
         return self.encode_codes(used_codes), used_codes
+
+    def encode_wavs(self, wavs: list) -> list:
+        """Several references (each through :func:`prepare_reference`) ->
+        a list of (1, Q, D) latents. On a torch device the codec and voice
+        encoders each run once for the whole list; elsewhere one by one."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        def trim(wav):
+            w = trim_silence(np.asarray(wav, dtype=np.float32).reshape(-1))
+            if w.size == 0 or not np.any(w):
+                raise ValueError("Reference audio is silent — nothing to clone.")
+            return w
+
+        # numpy releases the GIL in the trimmer's heavy parts.
+        with ThreadPoolExecutor(min(8, max(1, len(wavs)))) as pool:
+            trimmed = list(pool.map(trim, wavs))
+        if self._torch_voice is None:
+            return [self.encode_codes(self.codec_encoder.encode(
+                w, num_quantizers=self._tts.num_codebooks)[:, :self.voice_max_ref_frames])
+                for w in trimmed]
+        import torch
+
+        engine = self._tts._torch
+        with engine._on_device():
+            codes = self.codec_encoder.encode_many(trimmed, num_quantizers=self._tts.num_codebooks)
+            width = min(self.voice_max_ref_frames, max(c.shape[1] for c in codes))
+            lengths = [min(c.shape[1], width) for c in codes]
+            if min(lengths) == 0:
+                raise ValueError("Reference encoded to zero frames — the clip is too short.")
+            batch = torch.zeros(len(codes), width, self._tts.num_codebooks,
+                                dtype=torch.long, device=engine.device)
+            for i, (c, n) in enumerate(zip(codes, lengths)):
+                batch[i, :n] = c[0, :n]
+            embs = self._torch_voice(batch, torch.tensor(lengths, device=engine.device))
+            embs = embs.float().cpu().numpy()
+        return [embs[i:i + 1] for i in range(len(codes))]
 
     # ── the public operation ─────────────────────────────────────────────────
 

@@ -214,8 +214,8 @@ class Backbone(nn.Module):
 def load_backbone(model_dir: str | Path, config: dict, device: torch.device) -> Backbone:
     """Build the network and load ``model.safetensors`` onto ``device``.
 
-    The file also carries the voice encoder. Cloning runs that from its ONNX
-    graph on every device, so its tensors are not loaded here.
+    The file also carries the voice encoder, which cloning loads separately
+    (zerotts.torch_cloning), so its tensors are not loaded here.
     """
     from safetensors import safe_open
 
